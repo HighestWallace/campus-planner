@@ -7,8 +7,11 @@
     <meta name="description" content="Campus Planner — 授業と学びを、ひとつの場所に。" />
     <title>Campus Planner | 時間割</title>
     <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg" />
-    <link rel="stylesheet" href="./src/styles.css" />
-    <script type="module" src="./src/app.js"></script>
+    <link rel="stylesheet" href="./src/styles.css?v=weekend" />
+    <script type="importmap">
+      {"imports": {"./src/data/timetable.js": "./src/data/timetable.js?v=weekend"}}
+    </script>
+    <script type="module" src="./src/app.js?v=weekend"></script>
   </head>
   <body>
     <a class="skip-link" href="#main-content">メインコンテンツへ</a>
