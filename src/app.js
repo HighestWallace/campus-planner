@@ -5,11 +5,14 @@ import { escapeHtml as html } from './components/html.js';
 import { COURSE_STORAGE_KEY, findConflict, conflictMessage, getTimetableStats, parseBackup } from './services/course-store.js';
 import { courseStore } from './services/courses.js';
 import { api } from './services/api.js';
+import { taskStore } from './services/tasks.js';
+import { initTodo, todoPage, todoAsideCard, todoSettingsPanel, todoDialog, handleTodoClick, handleTodoChange, handleTodoSubmit, handleTodoStorage, handleTodoDialogClose, isTaskDialogOpen } from './todo-view.js';
 
 const app = document.querySelector('#app');
 let courses = courseStore.getCourses();
 let editingCourse = null;
 let pendingDataAction = null;
+let pendingDataSuccess = '時間割を保存しました。';
 let externalChange = false;
 const state = { view: 'timetable', layout: 'grid', weekOffset: 0, category: 'all', planPreview: false };
 const today = new Date();
@@ -36,8 +39,16 @@ function storageBanner() {
 // 編集中のダイアログを残したまま、背面の表示を最新にします。
 function renderContent() {
   courses = courseStore.getCourses();
-  document.querySelector('#main-content').innerHTML = `${storageBanner()}${state.view === 'timetable' ? timetablePage() : state.view === 'settings' ? settingsPage() : studyPlanPage()}`;
-  document.querySelector('#persistence-status').innerHTML = `<i></i>${courseStore.getStatus().issue ? '保存データを確認' : '時間割は自動保存'}`;
+  document.querySelector('#main-content').innerHTML = `${storageBanner()}${currentPage()}`;
+  document.querySelector('#persistence-status').innerHTML = persistenceLabel();
+}
+
+function currentPage() {
+  return { timetable: timetablePage, todo: todoPage, 'study-plan': studyPlanPage, settings: settingsPage }[state.view]();
+}
+
+function persistenceLabel() {
+  return `<i></i>${courseStore.getStatus().issue || taskStore.getStatus().issue ? '保存データを確認' : '自動保存'}`;
 }
 
 function setCourseError(message) {
@@ -85,8 +96,9 @@ function dataDialog() {
   return `<dialog id="data-dialog" class="course-dialog data-dialog" aria-labelledby="data-dialog-title"><form id="data-form"><div class="dialog-heading"><h2 id="data-dialog-title"></h2><button class="icon-button" type="button" data-action="cancel-data-change" aria-label="閉じる">${icon('close')}</button></div><p id="data-description" class="dialog-description"></p><p id="data-error" class="form-error" role="alert" hidden></p><div class="dialog-actions"><button class="button secondary" type="button" data-action="cancel-data-change">キャンセル</button><button class="button primary" id="confirm-data-change" type="submit">確認して実行</button></div></form></dialog>`;
 }
 
-function confirmDataChange(title, message, action) {
+function confirmDataChange(title, message, action, success = '時間割を保存しました。') {
   pendingDataAction = action;
+  pendingDataSuccess = success;
   document.querySelector('#data-dialog-title').textContent = title;
   document.querySelector('#data-description').textContent = message;
   document.querySelector('#data-error').hidden = true;
@@ -128,7 +140,7 @@ function sidebar() {
     <div class="workspace-label">MY WORKSPACE</div>
     <nav class="navigation" aria-label="メインナビゲーション">
       ${nav('timetable', 'calendar', '時間割')}
-      <button class="nav-item unavailable" disabled aria-label="課題・Todo · 準備中" title="メンバーBの担当画面です">${icon('todo')}<span>課題・Todo</span><span class="soon-tag">準備中</span></button>
+      ${nav('todo', 'todo', '課題・Todo')}
       ${nav('study-plan', 'sparkles', 'AI学習計画')}
       <div class="nav-separator"></div>
       ${nav('settings', 'settings', '設定')}
@@ -142,13 +154,13 @@ function sidebar() {
 
 function shell() {
   courses = courseStore.getCourses();
-  const titles = { timetable: '時間割', 'study-plan': 'AI学習計画', settings: '設定' };
+  const titles = { timetable: '時間割', todo: '課題・Todo', 'study-plan': 'AI学習計画', settings: '設定' };
   document.title = `Campus Planner | ${titles[state.view]}`;
   app.innerHTML = `${sidebar()}<div class="app-body">
-    <header class="topbar"><div class="breadcrumb">マイワークスペース ${icon('chevron')} <span>${titles[state.view]}</span></div><div class="topbar-right"><span class="preview-label" id="persistence-status"><i></i>${courseStore.getStatus().issue ? '保存データを確認' : '時間割は自動保存'}</span><span class="topbar-date">${today.toLocaleDateString('ja-JP', { month: 'long', day: 'numeric', weekday: 'short' })}</span></div></header>
-    <main id="main-content" tabindex="-1">${storageBanner()}${state.view === 'timetable' ? timetablePage() : state.view === 'study-plan' ? studyPlanPage() : settingsPage()}</main>
+    <header class="topbar"><div class="breadcrumb">マイワークスペース ${icon('chevron')} <span>${titles[state.view]}</span></div><div class="topbar-right"><span class="preview-label" id="persistence-status">${persistenceLabel()}</span><span class="topbar-date">${today.toLocaleDateString('ja-JP', { month: 'long', day: 'numeric', weekday: 'short' })}</span></div></header>
+    <main id="main-content" tabindex="-1">${storageBanner()}${currentPage()}</main>
     <footer class="footer"><span>Campus Planner <span class="footer-dot">·</span> 学びに、ちょうどいい余白を。</span><span>Designed for your campus life ${icon('leaf')}</span></footer>
-  </div>${courseDialog()}${dataDialog()}`;
+  </div>${courseDialog()}${todoDialog()}${dataDialog()}`;
 }
 
 function pageHeading(eyebrow, title, description, actions = '') {
@@ -172,7 +184,7 @@ function timetablePage() {
         <div class="calendar-foot"><div class="legend"><span><i class="legend-dot sage"></i><i class="legend-dot peach"></i><i class="legend-dot blue"></i>授業ごとに色分け</span><span class="legend-empty"><i></i>空きコマ</span></div><span>${icon('info')}授業をクリックして詳細を確認</span></div>
       </section>
       <div class="quiet-note">${icon('info')}<p>毎週同じ曜日・時限に繰り返す時間割です。${courseStore.getStatus().updatedAt ? `最終保存：${html(new Date(courseStore.getStatus().updatedAt).toLocaleString('ja-JP'))}` : '登録した授業はこのブラウザに自動保存されます。'}</p><button class="note-link" data-action="export-courses">バックアップ</button></div>
-    </div><aside class="dashboard-aside" aria-label="今日の予定と学習サポート">${todayCard()}${aiCard()}${todoCard()}</aside></div>`;
+    </div><aside class="dashboard-aside" aria-label="今日の予定と学習サポート">${todayCard()}${todoAsideCard()}${aiCard()}</aside></div>`;
 }
 
 function visibleCourses() {
@@ -201,10 +213,6 @@ function aiCard() {
   return `<section class="ai-card"><div class="ai-card-top"><span class="ai-icon">${icon('sparkles')}</span><span class="ai-beta">AI ASSISTANT</span></div><h2>空き時間を、<br>学びの時間に。</h2><p>あなたの時間割に合わせて、<br>無理のない学習計画を。</p><button class="button ai-button" data-view="study-plan">学習計画をつくる ${icon('arrow')}</button><span class="ai-card-note">あなたのペースを、大切に。</span><div class="ai-decoration" aria-hidden="true"><i></i><i></i><i></i></div></section>`;
 }
 
-function todoCard() {
-  return `<section class="todo-placeholder"><div class="aside-heading"><h2>${icon('todo')}課題・Todo</h2><span class="outline-tag">COMING SOON</span></div><p>授業と課題を、ひとつにつなぐ。<br>このスペースに課題が表示されます。</p><span class="integration-note"><i></i>メンバーBの画面と連携予定</span></section>`;
-}
-
 function studyPlanPage() {
   return `${pageHeading('MAKE TIME FOR LEARNING', '学びにも、いいリズムを。', '授業の合間に、あなたらしい学習のペースを。', '<span class="outline-tag">AI 機能は準備中</span>')}
     <div class="plan-layout"><section class="panel plan-settings"><div class="section-heading">${icon('settings')}<h2>計画の条件</h2></div><form id="plan-form"><label class="field">対象の週<input type="date" name="week" value="${localDate(monday)}" required></label><fieldset class="weekday-fieldset"><legend>学習する曜日</legend><div class="weekday-options">${weekdays.map((day, i) => `<label><input type="checkbox" name="days" value="${i}" ${i < 5 ? 'checked' : ''}><span>${day}</span></label>`).join('')}</div></fieldset><div class="form-row"><label class="field">開始時間<input type="time" name="startTime" value="16:30" required></label><label class="field">終了時間<input type="time" name="endTime" value="20:00" required></label></div><label class="field">1日の学習時間<select name="dailyMinutes"><option value="60">1時間くらい</option><option value="90" selected>1時間30分くらい</option><option value="120">2時間くらい</option></select></label><label class="field">学習の希望<textarea name="preferences" rows="3" placeholder="例：金曜日は軽めに。試験勉強を優先したい。"></textarea></label><div class="form-info">${icon('info')}授業・課題と重ならない計画を提案する予定です。</div><button class="button primary full-width" type="submit">${icon('sparkles')}学習計画を生成</button><p class="field-hint centered">プレビュー版ではAPI通信を行いません</p></form></section>
@@ -222,8 +230,8 @@ function planPreview() {
 
 function settingsPage() {
   return `${pageHeading('A SPACE THAT WORKS FOR YOU', '学びの環境を、整える。', 'アプリの基本設定と、AI接続の準備状況。')}
-    <div class="settings-layout"><section class="panel settings-panel"><div class="section-heading">${icon('calendar')}<h2>基本設定</h2></div><div class="setting-row"><div><strong>表示言語</strong><p>アプリの表示に使う言語</p></div><span class="setting-value">日本語</span></div><div class="setting-row"><div><strong>タイムゾーン</strong><p>授業・締切の日時に適用</p></div><span class="setting-value">Asia/Tokyo</span></div><div class="setting-row"><div><strong>対象学期</strong><p>現在表示している時間割</p></div><span class="setting-value">2026年度 後期</span></div><div class="setting-row"><div><strong>時間割の保存</strong><p>このブラウザに保存 · ${courses.length}コマ登録済み</p></div><span class="status-pill">localStorage · ${courseStore.getStatus().issue ? '要確認' : '有効'}</span></div><div class="backup-controls"><h3>時間割のバックアップ</h3><p>JSONファイルで保存・復元できます。課題やAI計画のデータは含みません。</p><div class="backup-buttons"><button class="button secondary" data-action="export-courses">${courseStore.getStatus().issue?.code === 'corrupt' ? '元データを保存' : 'ファイルに保存'}</button><button class="button secondary" data-action="import-courses">ファイルを読み込む</button><button class="button danger" data-action="reset-courses">時間割を初期化</button></div><input class="sr-only" type="file" id="import-file" accept=".json,application/json" aria-label="時間割のJSONファイル"></div></section>
-    <section class="panel settings-panel"><div class="section-heading">${icon('connection')}<h2>共通API接続</h2><span class="status-pill">未接続</span></div><p class="settings-description">AI学習計画・課題の抽出・タスク分解で共有する接続設定です。</p><div class="connection-flow"><span>${icon('grid')}ブラウザ</span>${icon('arrow')}<span>${icon('connection')}バックエンド</span>${icon('arrow')}<span>${icon('sparkles')}LLM API</span></div><label class="field">接続先のパス<input value="/api" disabled><small class="field-hint">バックエンドの実装時に設定します。</small></label><div class="api-endpoints"><div><code>POST /api/study-plan</code><span>AI学習計画</span></div><div><code>POST /api/tasks/extract</code><span>課題の抽出</span></div><div><code>POST /api/tasks/decompose</code><span>タスク分解</span></div></div><div class="form-info">${icon('info')}APIキーはバックエンドの環境変数で管理します。</div></section></div>`;
+    <div class="settings-layout"><section class="panel settings-panel"><div class="section-heading">${icon('calendar')}<h2>基本設定</h2></div><div class="setting-row"><div><strong>表示言語</strong><p>アプリの表示に使う言語</p></div><span class="setting-value">日本語</span></div><div class="setting-row"><div><strong>タイムゾーン</strong><p>授業・締切の日時に適用</p></div><span class="setting-value">Asia/Tokyo</span></div><div class="setting-row"><div><strong>対象学期</strong><p>現在表示している時間割</p></div><span class="setting-value">2026年度 後期</span></div><div class="setting-row"><div><strong>時間割の保存</strong><p>このブラウザに保存 · ${courses.length}コマ登録済み</p></div><span class="status-pill">localStorage · ${courseStore.getStatus().issue ? '要確認' : '有効'}</span></div><div class="backup-controls"><h3>時間割のバックアップ</h3><p>JSONファイルで保存・復元できます。課題やAI計画のデータは含みません（課題は「課題・Todoのデータ」から保存できます）。</p><div class="backup-buttons"><button class="button secondary" data-action="export-courses">${courseStore.getStatus().issue?.code === 'corrupt' ? '元データを保存' : 'ファイルに保存'}</button><button class="button secondary" data-action="import-courses">ファイルを読み込む</button><button class="button danger" data-action="reset-courses">時間割を初期化</button></div><input class="sr-only" type="file" id="import-file" accept=".json,application/json" aria-label="時間割のJSONファイル"></div></section>
+    <section class="panel settings-panel"><div class="section-heading">${icon('connection')}<h2>共通API接続</h2><span class="status-pill">未接続</span></div><p class="settings-description">AI学習計画・課題の抽出・タスク分解で共有する接続設定です。</p><div class="connection-flow"><span>${icon('grid')}ブラウザ</span>${icon('arrow')}<span>${icon('connection')}バックエンド</span>${icon('arrow')}<span>${icon('sparkles')}LLM API</span></div><label class="field">接続先のパス<input value="/api" disabled><small class="field-hint">バックエンドの実装時に設定します。</small></label><div class="api-endpoints"><div><code>POST /api/study-plan</code><span>AI学習計画</span></div><div><code>POST /api/tasks/extract</code><span>課題の抽出</span></div><div><code>POST /api/tasks/decompose</code><span>タスク分解</span></div></div><div class="form-info">${icon('info')}APIキーはバックエンドの環境変数で管理します。</div></section>${todoSettingsPanel()}</div>`;
 }
 
 function localDate(date) {
@@ -264,7 +272,7 @@ function openCourse(courseId, day, period) {
 
 function viewFromHash() {
   const value = location.hash.slice(1);
-  state.view = ['timetable', 'study-plan', 'settings'].includes(value) ? value : 'timetable';
+  state.view = ['timetable', 'todo', 'study-plan', 'settings'].includes(value) ? value : 'timetable';
   shell();
 }
 
@@ -276,6 +284,7 @@ document.addEventListener('click', (event) => {
   }
   const button = event.target.closest('button');
   if (!button) return;
+  if (handleTodoClick(button)) return;
   if (button.dataset.view) {
     location.hash = button.dataset.view;
   } else if (button.dataset.layout) {
@@ -342,6 +351,7 @@ document.addEventListener('click', (event) => {
 });
 
 document.addEventListener('change', async (event) => {
+  if (await handleTodoChange(event)) return;
   if (event.target.closest('#course-form') && ['day', 'period'].includes(event.target.name)) checkSlot();
   if (event.target.id === 'import-file') await importCourses(event.target);
   if (event.target.id === 'category') {
@@ -352,6 +362,7 @@ document.addEventListener('change', async (event) => {
 });
 
 document.addEventListener('submit', async (event) => {
+  if (await handleTodoSubmit(event)) return;
   if (event.target.id === 'course-form') {
     event.preventDefault();
     try {
@@ -366,10 +377,11 @@ document.addEventListener('submit', async (event) => {
     try {
       pendingDataAction?.();
       pendingDataAction = null;
+      const success = pendingDataSuccess;
       document.querySelector('#data-dialog').close();
       shell();
       announceCourseChange();
-      notify('時間割を保存しました。');
+      notify(success);
     } catch (error) {
       document.querySelector('#data-error').hidden = false;
       document.querySelector('#data-error').textContent = error.message;
@@ -401,6 +413,7 @@ document.addEventListener('input', (event) => {
 });
 
 document.addEventListener('close', (event) => {
+  if (handleTodoDialogClose(event)) return;
   if (event.target.id === 'course-dialog') editingCourse = null;
   if (event.target.id === 'data-dialog') pendingDataAction = null;
   if (['course-dialog', 'data-dialog'].includes(event.target.id) && externalChange) {
@@ -412,6 +425,7 @@ document.addEventListener('close', (event) => {
 }, true);
 
 window.addEventListener('storage', (event) => {
+  handleTodoStorage(event);
   if (event.key !== COURSE_STORAGE_KEY && event.key !== null) return;
   const message = '別のタブで時間割が更新されました。入力内容は残しています。最新の内容を確認するには、画面を閉じて開き直してください。';
   if (document.querySelector('#course-dialog').open) {
@@ -424,7 +438,8 @@ window.addEventListener('storage', (event) => {
     document.querySelector('#confirm-data-change').disabled = true;
   } else {
     courseStore.reload();
-    shell();
+    // 課題の入力中はダイアログを残し、背面だけを更新します。
+    if (isTaskDialogOpen()) renderContent(); else shell();
     announceCourseChange();
   }
 });
@@ -434,4 +449,5 @@ window.addEventListener('hashchange', () => {
   document.querySelector('#main-content').focus({ preventScroll: true });
   window.scrollTo({ top: 0, behavior: 'instant' });
 });
+initTodo({ notify, rerender: shell, renderContent, confirmDataChange, getCourses: () => courseStore.getCourses() });
 viewFromHash();

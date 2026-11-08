@@ -1,6 +1,6 @@
 # 协作预留与课程数据约定
 
-当前只完成メンバーA可独立开发的非AI课程管理。Todo、AI、后端和联合业务逻辑保持预留。
+当前已完成メンバーA的非AI课程管理与メンバーB的非AI课题・Todo管理，并已整合在同一页面。AI、后端保持预留。
 
 ## 获取课程
 
@@ -42,7 +42,29 @@ window.addEventListener('campus-planner:courses-changed', (event) => {
 
 一个记录代表每周重复的一个授课时段；同一科目在不同日／时限上有不同ID。编辑保留ID，新建生成UUID，导入保留文件中的ID。同一曜日、时限仅允许一条记录，JSON导入同样检查重复。
 
-Todo后续可通过 `courseId` 引用该ID。课程删除时**不会级联删除任务**；队友模块应保留任务，并对不存在的课程ID提供“关联课程已删除”或重新选择课程的处理。课题归属、同科目多个授课时段的聚合规则、联合JSON结构留待双方确认。
+课题通过 `courseId` 引用该ID。课程删除时**不会级联删除任务**；课题模块保留任务，显示“授業削除済み”，并可在编辑时重新选择课程。
+
+同科目多个授课时段的聚合规则（当前实现）：授业名＋授业代码相同的记录在课程选择器和筛选中合并为一个选项；保存时 `courseId` 记录该科目第一个时段的ID（若课题原本关联的是同组其他时段，则保持原ID）。
+
+## 课题结构
+
+```js
+{
+  id: 'UUID',
+  title: 'レポート第3回',        // 必填，最多80字符
+  courseId: 'c1',               // 关联课程ID；空字符串＝不关联课程的Todo
+  courseName: 'ネットワーク演習', // 保存时的课程名快照，课程被删除后用于显示
+  dueDate: '2026-11-13',        // 可选，YYYY-MM-DD
+  dueTime: '17:00',             // 可选，HH:MM；需同时有dueDate；为空时视为当天23:59截止
+  priority: 'normal',           // high/normal/low
+  notes: '',                    // 可选，最多2000字符
+  completed: false,
+  completedAt: null,            // 完成时的ISO时间，未完成为null
+  createdAt: 'ISO 8601'
+}
+```
+
+课题只使用 `campus-planner.tasks.v1`：`{ schemaVersion: 1, kind: 'tasks', tasks: [], updatedAt }`，上限500件。读取请使用 `src/services/tasks.js` 的 `taskStore.getTasks()`（返回独立快照），不要直接改写存储。
 
 ## 存储隔离
 
@@ -61,6 +83,7 @@ Todo后续可通过 `courseId` 引用该ID。课程删除时**不会级联删除
 `src/services/api.js` 保留三项函数，目前仅抛出“准备中”提示，不连接外部服务：
 
 - `generateStudyPlan(input)`：メンバーA后续使用。
-- `extractTask(input)`、`decomposeTask(input)`：メンバーB后续使用。
+- `extractTask(input)`：课题页已调用，传入 `{ text, courses: [{ id, name }], today: 'YYYY-MM-DD' }`；期望返回可直接填入课题对话框的部分课题字段（`title`、`courseId`、`dueDate`、`dueTime`、`priority`、`notes`），用户确认后才保存。
+- `decomposeTask(input)`：メンバーB后续使用，子任务结构待定。
 
 设置页列出的 `/api/study-plan`、`/api/tasks/extract`、`/api/tasks/decompose` 是拟定路径。请求／响应JSON、错误结构、课题及计划验证规则，以及后端是否获准使用，留待双方和老师确认。API密钥不得放入浏览器或localStorage。
