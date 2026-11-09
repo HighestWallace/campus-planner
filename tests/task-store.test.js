@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createTaskStore, TASK_STORAGE_KEY, parseTaskBackup, validateTask, dueStatus, sortTasks, filterTasks, getTaskStats } from '../src/services/task-store.js';
+import { createTaskStore, TASK_STORAGE_KEY, parseTaskBackup, validateTask, dueStatus, sortTasks, filterTasks, getTaskStats, MAX_TASKS, MAX_TASK_BACKUP_BYTES, assertTaskBackupSize } from '../src/services/task-store.js';
 import { createCourseStore, COURSE_STORAGE_KEY } from '../src/services/course-store.js';
 
 const timestamp = '2026-11-09T03:00:00.000Z';
@@ -218,4 +218,33 @@ test('getTasks returns detached snapshots', () => {
   store.create(input());
   store.getTasks()[0].title = '外部の変更';
   assert.equal(store.getTasks()[0].title, 'レポート第3回');
+});
+
+test('the largest backup the app can export is accepted by the import size check and round-trips', async (t) => {
+  const bytes = (text) => Buffer.byteLength(text, 'utf8');
+  const largest = (makeText) => Array.from({ length: MAX_TASKS }, (_, i) => validateTask({
+    id: `t${i}`.padEnd(100, 'x'), title: makeText(80), courseId: `c${i}`.padEnd(100, 'y'), courseName: makeText(60),
+    dueDate: '2026-11-13', dueTime: '17:00', priority: 'high', notes: makeText(2000),
+    completed: true, completedAt: timestamp, createdAt: timestamp,
+  }));
+  const cases = {
+    // レビューで報告された例：200件×2,000字の日本語メモ（約1.25MB）
+    'reviewer example (200 tasks, Japanese notes)': () => largest((n) => 'あ'.repeat(n)).slice(0, 200),
+    'max tasks with Japanese text': () => largest((n) => '課'.repeat(n)),
+    'max tasks with worst-case JSON escaping': () => largest((n) => 'a\u0001'.repeat(n / 2)),
+  };
+  for (const [name, build] of Object.entries(cases)) {
+    await t.test(name, () => {
+      const store = makeStore();
+      store.replace(build());
+      const exported = store.exportJSON();
+      assert.ok(bytes(exported) <= MAX_TASK_BACKUP_BYTES, `${bytes(exported)} bytes exceeds the import limit`);
+      assert.doesNotThrow(() => assertTaskBackupSize(bytes(exported)));
+      const restored = makeStore();
+      restored.replace(parseTaskBackup(exported).tasks);
+      assert.deepEqual(restored.getTasks(), store.getTasks());
+    });
+  }
+  assert.ok(bytes(makeStore().exportJSON()) < 1024 * 1024);
+  assert.throws(() => assertTaskBackupSize(MAX_TASK_BACKUP_BYTES + 1));
 });

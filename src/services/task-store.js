@@ -6,6 +6,19 @@ export const taskPriorities = ['high', 'normal', 'low'];
 export const priorityLabels = { high: '高', normal: '中', low: '低' };
 export const SOON_DAYS = 3;
 
+// 書き出し可能な最大データ量から導いた、読み込みファイルの上限。
+// 文字列項目（課題名80・授業名60・メモ2000字）は JSON で1文字最大6バイト（\uXXXX）になり得るため、
+// 1件あたり「文字数×6＋ID・日時・キー名・インデント用の余裕」で見積もります。
+const MAX_TEXT_CHARS_PER_TASK = 80 + 60 + 2000;
+const MAX_BYTES_PER_TASK = MAX_TEXT_CHARS_PER_TASK * 6 + 1024;
+export const MAX_TASK_BACKUP_BYTES = MAX_TASKS * MAX_BYTES_PER_TASK + 1024;
+
+export function assertTaskBackupSize(bytes) {
+  if (bytes > MAX_TASK_BACKUP_BYTES) {
+    throw new TaskError(`ファイルが大きすぎます。${Math.floor(MAX_TASK_BACKUP_BYTES / 1024 / 1024)}MB以下の課題バックアップを選択してください。`);
+  }
+}
+
 export class TaskError extends Error {
   constructor(message, code = 'validation') {
     super(message);

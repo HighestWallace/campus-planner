@@ -6,7 +6,7 @@ import { COURSE_STORAGE_KEY, findConflict, conflictMessage, getTimetableStats, p
 import { courseStore } from './services/courses.js';
 import { api } from './services/api.js';
 import { taskStore } from './services/tasks.js';
-import { initTodo, todoPage, todoAsideCard, todoSettingsPanel, todoDialog, handleTodoClick, handleTodoChange, handleTodoSubmit, handleTodoStorage, handleTodoDialogClose, isTaskDialogOpen } from './todo-view.js';
+import { initTodo, todoPage, todoAsideCard, todoSettingsPanel, todoDialog, handleTodoClick, handleTodoChange, handleTodoSubmit, handleTodoStorage, handleTodoDialogClose, isTaskDialogOpen, preserveTodoDrafts } from './todo-view.js';
 
 const app = document.querySelector('#app');
 let courses = courseStore.getCourses();
@@ -39,7 +39,8 @@ function storageBanner() {
 // 編集中のダイアログを残したまま、背面の表示を最新にします。
 function renderContent() {
   courses = courseStore.getCourses();
-  document.querySelector('#main-content').innerHTML = `${storageBanner()}${currentPage()}`;
+  // 課題画面の未送信の入力（クイック追加・文章入力）は再描画後に復元します。
+  preserveTodoDrafts(() => { document.querySelector('#main-content').innerHTML = `${storageBanner()}${currentPage()}`; });
   document.querySelector('#persistence-status').innerHTML = persistenceLabel();
 }
 
@@ -156,11 +157,11 @@ function shell() {
   courses = courseStore.getCourses();
   const titles = { timetable: '時間割', todo: '課題・Todo', 'study-plan': 'AI学習計画', settings: '設定' };
   document.title = `Campus Planner | ${titles[state.view]}`;
-  app.innerHTML = `${sidebar()}<div class="app-body">
+  preserveTodoDrafts(() => { app.innerHTML = `${sidebar()}<div class="app-body">
     <header class="topbar"><div class="breadcrumb">マイワークスペース ${icon('chevron')} <span>${titles[state.view]}</span></div><div class="topbar-right"><span class="preview-label" id="persistence-status">${persistenceLabel()}</span><span class="topbar-date">${today.toLocaleDateString('ja-JP', { month: 'long', day: 'numeric', weekday: 'short' })}</span></div></header>
     <main id="main-content" tabindex="-1">${storageBanner()}${currentPage()}</main>
     <footer class="footer"><span>Campus Planner <span class="footer-dot">·</span> 学びに、ちょうどいい余白を。</span><span>Designed for your campus life ${icon('leaf')}</span></footer>
-  </div>${courseDialog()}${todoDialog()}${dataDialog()}`;
+  </div>${courseDialog()}${todoDialog()}${dataDialog()}`; });
 }
 
 function pageHeading(eyebrow, title, description, actions = '') {

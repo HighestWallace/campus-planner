@@ -2,16 +2,42 @@
 import { icon } from './components/icons.js';
 import { escapeHtml as html } from './components/html.js';
 import { weekdays } from './data/timetable.js';
-import { TASK_STORAGE_KEY, priorityLabels, taskPriorities, dueAt, dueStatus, sortTasks, filterTasks, getTaskStats, parseTaskBackup } from './services/task-store.js';
+import { TASK_STORAGE_KEY, priorityLabels, taskPriorities, dueAt, dueStatus, sortTasks, filterTasks, getTaskStats, parseTaskBackup, assertTaskBackupSize } from './services/task-store.js';
 import { taskStore } from './services/tasks.js';
 import { api } from './services/api.js';
 
 const filters = { status: 'open', course: 'all' };
 let editingTask = null;
 let externalChange = false;
+let pendingTaskSync = false;
 let ctx = { notify: () => {}, rerender: () => {}, renderContent: () => {}, confirmDataChange: () => {}, getCourses: () => [] };
 
 export function initTodo(context) { ctx = { ...ctx, ...context }; }
+
+// 再描画で消えないよう保持する、未送信の入力欄。
+const DRAFT_FIELDS = ['quick-title', 'quick-due', 'extract-text'];
+
+/** render() の前後で未送信の入力内容とカーソル位置を保ちます。 */
+export function preserveTodoDrafts(render) {
+  const drafts = new Map();
+  for (const id of DRAFT_FIELDS) {
+    const element = document.getElementById(id);
+    if (element?.value) drafts.set(id, element.value);
+  }
+  const active = document.activeElement;
+  const focus = DRAFT_FIELDS.includes(active?.id) ? { id: active.id, start: active.selectionStart, end: active.selectionEnd } : null;
+  render();
+  for (const [id, value] of drafts) {
+    const element = document.getElementById(id);
+    if (element && !element.value) element.value = value;
+  }
+  if (focus) {
+    const element = document.getElementById(focus.id);
+    element?.focus({ preventScroll: true });
+    // date入力はカーソル位置を持たないため、文字入力欄だけ復元します。
+    try { if (focus.start != null) element?.setSelectionRange(focus.start, focus.end); } catch { /* ignore */ }
+  }
+}
 
 const jsWeekdays = ['日', '月', '火', '水', '木', '金', '土'];
 const pad = (n) => String(n).padStart(2, '0');
@@ -101,10 +127,15 @@ function taskList(tasks, byId) {
   return groupMeta.filter(([key]) => grouped.get(key).length).map(([key, label]) => `<section class="task-group group-${key}" aria-label="${label}"><h3>${label}<span>${grouped.get(key).length}</span></h3>${grouped.get(key).map((task) => taskItem(task, byId, now)).join('')}</section>`).join('');
 }
 
+/** 授業が削除された課題があるか。「削除済みの授業」選択肢の表示と絞り込みの有効性の両方に使います。 */
+function hasMissingCourse(courses, tasks) {
+  const known = new Set(courses.map((course) => course.id));
+  return tasks.some((task) => task.courseId && !known.has(task.courseId));
+}
+
 function courseFilterOptions(courses, tasks) {
   const groups = courseGroups(courses);
-  const known = new Set(courses.map((course) => course.id));
-  const hasMissing = tasks.some((task) => task.courseId && !known.has(task.courseId));
+  const hasMissing = hasMissingCourse(courses, tasks);
   const option = (value, label) => `<option value="${html(value)}" ${filters.course === value ? 'selected' : ''}>${html(label)}</option>`;
   // 同科目の複数コマはまとめて絞り込めるよう、IDをカンマで連結します。
   return [option('all', 'すべての授業'), option('none', '授業に関係しないTodo'), ...groups.map((group) => option(group.ids.join(','), group.name)), hasMissing ? option('missing', '削除済みの授業') : ''].join('');
@@ -123,7 +154,7 @@ export function todoPage() {
   const { courses, byId } = courseIndex();
   const tasks = taskStore.getTasks();
   // 授業が削除・変更されて選択肢が消えた場合は、絞り込みを解除します。
-  const validCourseFilters = new Set(['all', 'none', 'missing', ...courseGroups(courses).map((group) => group.ids.join(','))]);
+  const validCourseFilters = new Set(['all', 'none', ...(hasMissingCourse(courses, tasks) ? ['missing'] : []), ...courseGroups(courses).map((group) => group.ids.join(','))]);
   if (!validCourseFilters.has(filters.course)) filters.course = 'all';
   const stats = getTaskStats(tasks);
   const disabled = taskStore.getStatus().issue ? 'disabled' : '';
@@ -297,7 +328,7 @@ async function importTasks(input) {
   input.value = '';
   if (!file) return;
   try {
-    if (file.size > 1024 * 1024) throw new Error('ファイルは1MB以下のJSONを選択してください。');
+    assertTaskBackupSize(file.size);
     const snapshot = parseTaskBackup(await file.text());
     ctx.confirmDataChange('課題を読み込む', `「${file.name}」の${snapshot.tasks.length}件の課題を読み込みます。\n現在の課題（${taskStore.getTasks().length}件）は置き換わります。必要なら先にバックアップしてください。`, () => taskStore.replace(snapshot.tasks), '課題を保存しました。');
   } catch (error) { ctx.notify(error.message); }
@@ -392,6 +423,7 @@ export async function handleTodoSubmit(event) {
       const task = taskStore.create({ title: data.get('title'), dueDate: data.get('dueDate') || '', priority: 'normal' });
       if (filters.status === 'done' || filters.status === 'overdue') filters.status = 'open';
       if (filters.course !== 'all' && filters.course !== 'none') filters.course = 'all';
+      form.reset(); // 追加済みの内容を下書きとして復元しないよう、先に空にします。
       ctx.renderContent();
       document.querySelector('#quick-title')?.focus();
       ctx.notify(`「${task.title}」を追加しました。授業の関連付けや締切時刻は、クリックして編集できます。`);
@@ -421,6 +453,16 @@ export function isTaskDialogOpen() {
 
 /** 課題ダイアログが閉じられたとき。別タブの変更を保留していた場合は反映します。 */
 export function handleTodoDialogClose(event) {
+  if (event.target.id === 'data-dialog') {
+    // 確認ダイアログ表示中に別タブで課題が変わっていれば、閉じた後に反映します。
+    // （確認ダイアログは時間割側でも後処理するため false を返します）
+    if (pendingTaskSync) {
+      pendingTaskSync = false;
+      taskStore.reload();
+      ctx.renderContent();
+    }
+    return false;
+  }
   if (event.target.id !== 'task-dialog') return false;
   editingTask = null;
   if (externalChange) {
@@ -439,7 +481,10 @@ export function handleTodoStorage(event) {
     setTaskError('別のタブで課題が更新されました。入力内容は残しています。保存時に最新の内容を確認します。');
     return true;
   }
-  if (document.querySelector('#data-dialog')?.open) return true;
+  if (document.querySelector('#data-dialog')?.open) {
+    pendingTaskSync = true;
+    return true;
+  }
   taskStore.reload();
   ctx.renderContent();
   return true;
