@@ -100,7 +100,6 @@ export function studyPlanPanels() {
         <label class="field">1日の学習上限（分）<input type="number" name="dailyMinutes" value="${html(settings.dailyMinutes || '')}" min="5" max="720" required></label>
         ${taskControls(draft)}
         <label class="field">学習の希望（AI生成時）<textarea name="preferences" rows="3" maxlength="500" placeholder="例：金曜日は軽めに。">${html(settings.preferences)}</textarea></label>
-        <p class="field-hint">AI生成時はプロジェクト直下の deepseek.local.json を読み込みます。選んだ課題の名前・締切・見積もり、空き時間、学習の希望をDeepSeekに送信します。</p>
         <div class="plan-generate">
           <button class="button primary full-width" type="submit" value="ai">${icon('sparkles')}${busy ? 'AIが作成中…' : 'AIで学習計画を作成'}</button>
           <button class="button secondary full-width" type="submit" value="local">AIを使わずに作成</button>
