@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { availableSlots, checkPlan, schedule, tokyoNow, weekStart } from '../src/services/study-plan.js';
+import { availableSlots, checkPlan, schedule, weekStart } from '../src/services/study-plan.js';
+import { localNow } from '../src/services/local-time.js';
 
 const settings = {
   week: '2026-11-09', days: [0, 1], startTime: '16:30', endTime: '20:00', dailyMinutes: 60,
@@ -11,8 +12,8 @@ const urgent = { id: 'urgent', title: 'レポート', priority: 'normal', dueDat
 const flexible = { id: 'flexible', title: '復習', priority: 'high', dueDate: '', dueTime: '', minutes: 80 };
 const tasks = [urgent, flexible];
 
-test('a Tokyo week starts on Monday and today’s slots exclude elapsed minutes and classes', () => {
-  const current = tokyoNow(new Date('2026-11-08T18:02:00Z'));
+test('the local week starts on Monday and today’s slots exclude elapsed minutes and classes', () => {
+  const current = localNow(new Date(2026, 10, 9, 3, 2));
   assert.deepEqual(current, { date: '2026-11-09', time: '03:02' });
   assert.equal(weekStart(current.date), settings.week);
   assert.equal(weekStart('2026-11-15'), settings.week);
@@ -32,17 +33,17 @@ test('a deadline takes priority over AI advice and shortfalls use the actual sch
     { taskId: 'flexible', title: '演習問題を復習する', day: 0, startTime: '18:20', endTime: '18:40' },
     { taskId: 'flexible', title: '演習問題を復習する', day: 1, startTime: '16:30', endTime: '17:30' },
   ]);
-  assert.deepEqual(checkPlan(settings, tasks, courses, sessions), [{ title: 'レポート', minutes: 20 }]);
+  assert.deepEqual(checkPlan(settings, tasks, courses, sessions, now), [{ title: 'レポート', minutes: 20 }]);
 });
 
 test('edited plans cannot overlap, exceed availability or daily limits, or miss deadlines', () => {
   const session = { taskId: 'urgent', title: 'レポート', day: 0, startTime: '17:50', endTime: '18:20' };
-  assert.throws(() => checkPlan(settings, tasks, courses, [{ ...session, startTime: '17:40' }]), /授業と重複/);
-  assert.throws(() => checkPlan(settings, tasks, courses, [{ ...session, endTime: '18:21' }]), /締切/);
-  assert.throws(() => checkPlan(settings, tasks, courses, [session, session]), /別の学習予定と重複/);
-  assert.throws(() => checkPlan(settings, tasks, courses, [{ ...session, day: 2 }]), /学習できる曜日/);
-  assert.throws(() => checkPlan(settings, tasks, courses, [{ ...session, endTime: '20:01' }]), /時間帯/);
-  assert.throws(() => checkPlan(settings, tasks, courses, [{ ...session, taskId: 'flexible', endTime: '19:00' }]), /1日の上限/);
+  assert.throws(() => checkPlan(settings, tasks, courses, [{ ...session, startTime: '17:40' }], now), /授業と重複/);
+  assert.throws(() => checkPlan(settings, tasks, courses, [{ ...session, endTime: '18:21' }], now), /締切/);
+  assert.throws(() => checkPlan(settings, tasks, courses, [session, session], now), /別の学習予定と重複/);
+  assert.throws(() => checkPlan(settings, tasks, courses, [{ ...session, day: 2 }], now), /学習できる曜日/);
+  assert.throws(() => checkPlan(settings, tasks, courses, [{ ...session, endTime: '20:01' }], now), /時間帯/);
+  assert.throws(() => checkPlan(settings, tasks, courses, [{ ...session, taskId: 'flexible', endTime: '19:00' }], now), /1日の上限/);
 });
 
 test('date-only deadlines include evening sessions and overdue tasks remain visible as shortfalls', () => {
@@ -50,5 +51,22 @@ test('date-only deadlines include evening sessions and overdue tasks remain visi
   const overdue = { ...flexible, dueDate: '2026-11-08' };
   const sessions = schedule(settings, [dateOnly, overdue], availableSlots(settings, courses, now));
   assert.equal(sessions[0].endTime, '18:50');
-  assert.deepEqual(checkPlan(settings, [dateOnly, overdue], courses, sessions), [{ title: '復習', minutes: 80 }]);
+  assert.deepEqual(checkPlan(settings, [dateOnly, overdue], courses, sessions, now), [{ title: '復習', minutes: 80 }]);
+});
+
+test('manual sessions cannot start on a past day or in an elapsed minute', () => {
+  const session = { taskId: 'urgent', title: 'レポート', day: 0, startTime: '17:50', endTime: '18:20' };
+  assert.throws(() => checkPlan(settings, tasks, courses, [session], { date: '2026-11-10', time: '09:00' }), /開始時刻が過ぎ/);
+  assert.throws(() => checkPlan(settings, tasks, courses, [session], { date: now.date, time: '17:50' }), /開始時刻が過ぎ/);
+  assert.doesNotThrow(() => checkPlan(settings, tasks, courses, [session], { date: now.date, time: '17:49' }));
+});
+
+test('AI advice stays with the original task when a different task disappears during the request', () => {
+  const latest = [flexible];
+  const slots = availableSlots(settings, courses, now);
+  const sessions = schedule(settings, latest, slots, {
+    tasks: [{ task: 1, title: '削除された課題の提案' }, { task: 2, title: '復習問題を解く' }],
+  }, tasks);
+  assert.ok(sessions.length);
+  assert.ok(sessions.every((session) => session.taskId === flexible.id && session.title === '復習問題を解く'));
 });

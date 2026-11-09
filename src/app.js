@@ -1,10 +1,11 @@
+import { localDate } from './services/local-time.js';
 import { icon } from './components/icons.js';
 import { periods, weekdays, weekdayAbbreviations, courseColors, courseCategories } from './data/timetable.js';
 import { demoCourses } from './data/demo.js';
 import { escapeHtml as html } from './components/html.js';
 import { COURSE_STORAGE_KEY, findConflict, conflictMessage, getTimetableStats, parseBackup } from './services/course-store.js';
 import { courseStore } from './services/courses.js';
-import { studyPlanPanels, handlePlanClick, changePlanWeek, handlePlanInput, submitPlan, rememberPlanTaskList } from './study-plan-view.js';
+import { studyPlanPanels, handlePlanClick, changePlanWeek, refreshDefaultPlanWeek, handlePlanInput, submitPlan, rememberPlanTaskList } from './study-plan-view.js';
 import { taskStore } from './services/tasks.js';
 import { initTodo, todoPage, todoAsideCard, todoSettingsPanel, todoDialog, handleTodoClick, handleTodoChange, handleTodoSubmit, handleTodoStorage, handleTodoDialogClose, isTaskDialogOpen, preserveTodoDrafts } from './todo-view.js';
 
@@ -15,10 +16,9 @@ let pendingDataAction = null;
 let pendingDataSuccess = '時間割を保存しました。';
 let externalChange = false;
 const state = { view: 'timetable', layout: 'grid', weekOffset: 0, category: 'all' };
-const today = new Date();
-const monday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - ((today.getDay() + 6) % 7));
+let today = new Date();
 const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
-const dateAt = (day) => new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + state.weekOffset * 7 + day);
+const dateAt = (day) => new Date(today.getFullYear(), today.getMonth(), today.getDate() - (today.getDay() + 6) % 7 + state.weekOffset * 7 + day);
 const shortDate = (date) => `${date.getMonth() + 1}/${date.getDate()}`;
 let toastTimer;
 
@@ -154,6 +154,7 @@ function sidebar() {
 }
 
 function shell() {
+  today = new Date();
   courses = courseStore.getCourses();
   const titles = { timetable: '時間割', todo: '課題・Todo', 'study-plan': 'AI学習計画', settings: '設定' };
   document.title = `Campus Planner | ${titles[state.view]}`;
@@ -220,12 +221,8 @@ function studyPlanPage() {
 
 function settingsPage() {
   return `${pageHeading('A SPACE THAT WORKS FOR YOU', '学びの環境を、整える。', 'アプリの基本設定と、AI接続。')}
-    <div class="settings-layout"><section class="panel settings-panel"><div class="section-heading">${icon('calendar')}<h2>基本設定</h2></div><div class="setting-row"><div><strong>表示言語</strong><p>アプリの表示に使う言語</p></div><span class="setting-value">日本語</span></div><div class="setting-row"><div><strong>タイムゾーン</strong><p>授業・締切の日時に適用</p></div><span class="setting-value">Asia/Tokyo</span></div><div class="setting-row"><div><strong>対象学期</strong><p>現在表示している時間割</p></div><span class="setting-value">2026年度 後期</span></div><div class="setting-row"><div><strong>時間割の保存</strong><p>このブラウザに保存 · ${courses.length}コマ登録済み</p></div><span class="status-pill">localStorage · ${courseStore.getStatus().issue ? '要確認' : '有効'}</span></div><div class="backup-controls"><h3>時間割のバックアップ</h3><p>JSONファイルで保存・復元できます。課題やAI計画のデータは含みません（課題は「課題・Todoのデータ」から保存できます）。</p><div class="backup-buttons"><button class="button secondary" data-action="export-courses">${courseStore.getStatus().issue?.code === 'corrupt' ? '元データを保存' : 'ファイルに保存'}</button><button class="button secondary" data-action="import-courses">ファイルを読み込む</button><button class="button danger" data-action="reset-courses">時間割を初期化</button></div><input class="sr-only" type="file" id="import-file" accept=".json,application/json" aria-label="時間割のJSONファイル"></div></section>
+    <div class="settings-layout"><section class="panel settings-panel"><div class="section-heading">${icon('calendar')}<h2>基本設定</h2></div><div class="setting-row"><div><strong>表示言語</strong><p>アプリの表示に使う言語</p></div><span class="setting-value">日本語</span></div><div class="setting-row"><div><strong>タイムゾーン</strong><p>授業・締切の日時に適用</p></div><span class="setting-value">${html(Intl.DateTimeFormat().resolvedOptions().timeZone)}</span></div><div class="setting-row"><div><strong>対象学期</strong><p>現在表示している時間割</p></div><span class="setting-value">2026年度 後期</span></div><div class="setting-row"><div><strong>時間割の保存</strong><p>このブラウザに保存 · ${courses.length}コマ登録済み</p></div><span class="status-pill">localStorage · ${courseStore.getStatus().issue ? '要確認' : '有効'}</span></div><div class="backup-controls"><h3>時間割のバックアップ</h3><p>JSONファイルで保存・復元できます。課題やAI計画のデータは含みません（課題は「課題・Todoのデータ」から保存できます）。</p><div class="backup-buttons"><button class="button secondary" data-action="export-courses">${courseStore.getStatus().issue?.code === 'corrupt' ? '元データを保存' : 'ファイルに保存'}</button><button class="button secondary" data-action="import-courses">ファイルを読み込む</button><button class="button danger" data-action="reset-courses">時間割を初期化</button></div><input class="sr-only" type="file" id="import-file" accept=".json,application/json" aria-label="時間割のJSONファイル"></div></section>
     <section class="panel settings-panel"><div class="section-heading">${icon('connection')}<h2>共通AI接続</h2></div><p class="settings-description">AI学習計画はブラウザからDeepSeekへ直接接続します。</p><div class="form-info">${icon('info')}APIキーはプロジェクト直下の deepseek.local.json から、AIを使用するたびに読み込みます。</div></section>${todoSettingsPanel()}</div>`;
-}
-
-function localDate(date) {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
 function courseDialog() {
@@ -274,7 +271,7 @@ document.addEventListener('click', (event) => {
   }
   const button = event.target.closest('button');
   if (!button) return;
-  if (handlePlanClick(button, renderContent) || handleTodoClick(button)) return;
+  if (handlePlanClick(button, renderContent, confirmDataChange) || handleTodoClick(button)) return;
   if (button.dataset.view) {
     location.hash = button.dataset.view;
   } else if (button.dataset.layout) {
@@ -350,7 +347,6 @@ document.addEventListener('submit', async (event) => {
     await submitPlan(event.target, event.submitter?.value !== 'local', renderContent, notify);
     return;
   }
-  if (await handleTodoSubmit(event)) return;
   if (event.target.id === 'course-form') {
     event.preventDefault();
     try {
@@ -376,6 +372,8 @@ document.addEventListener('submit', async (event) => {
       if (error.code === 'stale') document.querySelector('#confirm-data-change').disabled = true;
       renderContent();
     }
+  } else {
+    await handleTodoSubmit(event);
   }
 });
 
@@ -417,6 +415,13 @@ window.addEventListener('storage', (event) => {
     announceCourseChange();
   }
 });
+
+function updateDefaultPlanWeek() {
+  if (state.view === 'study-plan' && refreshDefaultPlanWeek()) renderContent();
+}
+
+window.addEventListener('focus', updateDefaultPlanWeek);
+window.setInterval(updateDefaultPlanWeek, 60_000);
 
 window.addEventListener('hashchange', () => {
   viewFromHash();

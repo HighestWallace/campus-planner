@@ -12,6 +12,8 @@ python3 -m http.server 5173 --bind 127.0.0.1
 
 打开 <http://127.0.0.1:5173>。Python 命令只负责提供静态文件。应用在浏览器运行，无需 Node.js 或后端。初次访问为空课表，可自行添加课程，或主动选择“サンプル授業を登録”。
 
+**不要把含有 `deepseek.local.json` 的项目目录部署到线上或通过局域网提供。** 静态服务器会直接提供目录内的文件，浏览器里的本机地址检查无法阻止别人直接请求该文件。部署时只使用已提交的文件。
+
 ## 已完成
 
 ### 时间割（メンバーA）
@@ -46,13 +48,12 @@ python3 -m http.server 5173 --bind 127.0.0.1
 
    ```json
    {
-     "apiKey": "sk-替换为你自己的DeepSeek密钥",
-     "model": "deepseek-flash"
+     "apiKey": "sk-替换为你自己的DeepSeek密钥"
    }
    ```
 
-3. 点「AIで学習計画を作成」。应用每次自动读取根目录的配置，并通过 [DeepSeek Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion/) 直连 API。请使用上述绑定到 `127.0.0.1` 的静态服务。本地配置包含密钥，发布静态文件时须排除该文件。
-4. 检查、修改、增删学习时段后点击「確認して保存」。系统检查与课程、其他学习时段的重叠，以及任务截止时间、可用时段和每日上限。安排不下的任务会显示缺少的分钟数。保存后选择相同的周即可恢复计划。
+3. 点「AIで学習計画を作成」。应用每次自动读取根目录的配置，并通过 [DeepSeek Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion/) 直连 API。模型固定为 [DeepSeek V4.1 Flash（API 名 `deepseek-flash`）](https://api-docs.deepseek.com/updates/)，请求超时为 15 秒。
+4. 检查、修改、增删学习时段后点击「確認して保存」。系统按浏览器本地时间检查已过去的时段、课程或学习时段重叠、截止时间、可用时段和每日上限。安排不下的任务会显示缺少的分钟数。保存后选择相同的周即可恢复计划。
 
 课表的占用时间在浏览器内计算。AI 请求包含选中课题的标题、截止、优先级、预计耗时、可用时段和学习偏好。由 DeepSeek 提议任务优先顺序、学习内容和偏好日期，浏览器根据截止时间和课表分配实际时间。
 

@@ -80,7 +80,7 @@ window.addEventListener('campus-planner:courses-changed', (event) => {
 
 ## 共用 DeepSeek 接口
 
-`src/services/api.js` 的 `requestDeepSeekJSON(instructions, input)` 从浏览器调用 DeepSeek Chat Completions，统一处理鉴权、超时、HTTP 错误和 JSON 解析。业务函数负责验证各自的返回结构。在本地回环地址运行时，每次请求都会自动读取项目根目录的 `deepseek.local.json`，密钥只在请求时保留在内存中。
+`src/services/api.js` 的 `requestDeepSeekJSON(instructions, input)` 从浏览器调用 DeepSeek Chat Completions，统一处理鉴权、超时、HTTP 错误和 JSON 解析。业务函数负责验证各自的返回结构。在本地回环地址运行时，每次请求都会自动读取项目根目录的 `deepseek.local.json`，密钥只在请求时保留在内存中。静态服务器会提供该文件，启动时必须绑定 `127.0.0.1`，不要把含该文件的目录部署到线上。请求固定使用 `deepseek-flash`（V4.1 Flash），15 秒超时。
 
 - `generateStudyPlan(input)` 已接入。返回 `{ tasks: [{ task, title }], dayOrder: [] }`，其中 `task` 是本次请求里的课题编号，从 1 开始。浏览器负责把建议安排到合法时段。
 - `extractTask(input)` 为 B 保留。课题页传入 `{ text, courses: [{ id, name }], today: 'YYYY-MM-DD' }`，期望返回可填入课题对话框的字段，用户确认后保存。

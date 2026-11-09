@@ -1,15 +1,7 @@
 import { periods } from '../data/timetable.js';
+import { isClockTime, localNow } from './local-time.js';
 
 const priorities = { high: 0, normal: 1, low: 2 };
-const tokyo = new Intl.DateTimeFormat('en-CA', {
-  timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit',
-  hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-});
-
-export function tokyoNow(now = new Date()) {
-  const { year, month, day, hour, minute } = Object.fromEntries(tokyo.formatToParts(now).map(({ type, value }) => [type, value]));
-  return { date: `${year}-${month}-${day}`, time: `${hour}:${minute}` };
-}
 
 function asDate(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
@@ -32,7 +24,7 @@ export function dateInWeek(week, day) {
 }
 
 function minutes(time) {
-  if (typeof time !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)) return NaN;
+  if (!isClockTime(time)) return NaN;
   const [hour, minute] = time.split(':').map(Number);
   return hour * 60 + minute;
 }
@@ -60,7 +52,7 @@ export function checkConditions(settings, tasks) {
   }
 }
 
-export function availableSlots(settings, courses, now = tokyoNow()) {
+export function availableSlots(settings, courses, now = localNow()) {
   return [...settings.days].sort((a, b) => a - b).flatMap((day) => {
     const date = dateInWeek(settings.week, day);
     if (date < now.date) return [];
@@ -81,12 +73,14 @@ function deadline(task) {
   return task.dueDate ? `${task.dueDate}T${task.dueTime || '23:59'}` : '';
 }
 
-export function schedule(settings, tasks, slots, advice = {}) {
+export function schedule(settings, tasks, slots, advice = {}, requestedTasks = tasks) {
   const suggestions = new Map();
+  const latestTitles = new Map(tasks.map((task) => [task.id, task.title]));
   for (const item of Array.isArray(advice.tasks) ? advice.tasks.slice(0, 20) : []) {
-    if (Number.isInteger(item?.task) && tasks[item.task - 1] && typeof item.title === 'string' && item.title.trim()) {
-      const id = tasks[item.task - 1].id;
-      if (!suggestions.has(id)) suggestions.set(id, { rank: suggestions.size, title: item.title.trim().slice(0, 80) });
+    const requested = Number.isInteger(item?.task) ? requestedTasks[item.task - 1] : undefined;
+    if (!requested || latestTitles.get(requested.id) !== requested.title || suggestions.has(requested.id)) continue;
+    if (typeof item.title === 'string' && item.title.trim()) {
+      suggestions.set(requested.id, { rank: suggestions.size, title: item.title.trim().slice(0, 80) });
     }
   }
   const dayOrder = Array.isArray(advice.dayOrder) ? advice.dayOrder.filter((day) => settings.days.includes(day)) : [];
@@ -120,7 +114,7 @@ export function schedule(settings, tasks, slots, advice = {}) {
   return sessions.sort((a, b) => a.day - b.day || a.startTime.localeCompare(b.startTime));
 }
 
-export function checkPlan(settings, tasks, courses, sessions) {
+export function checkPlan(settings, tasks, courses, sessions, now = localNow()) {
   checkConditions(settings, tasks);
   const taskById = new Map(tasks.map((task) => [task.id, task]));
   const used = new Map();
@@ -137,10 +131,14 @@ export function checkPlan(settings, tasks, courses, sessions) {
     if (!(start < end && start >= minutes(settings.startTime) && end <= minutes(settings.endTime))) {
       throw new Error(`${prefix}は設定した時間帯の範囲で、開始と終了を入力してください。`);
     }
+    const date = dateInWeek(settings.week, day);
+    if (date < now.date || (date === now.date && startTime <= now.time)) {
+      throw new Error(`${prefix}の開始時刻が過ぎています。`);
+    }
     if (classesOn(courses, day).some((period) => startTime < period.end && period.start < endTime)) {
       throw new Error(`${prefix}が授業と重複しています。`);
     }
-    if (task.dueDate && `${dateInWeek(settings.week, day)}T${endTime}` > deadline(task)) {
+    if (task.dueDate && `${date}T${endTime}` > deadline(task)) {
       throw new Error(`${prefix}が「${task.title}」の締切を過ぎています。`);
     }
     if (byDay[day].some((other) => start < other.end && other.start < end)) {
