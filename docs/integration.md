@@ -30,7 +30,8 @@ window.addEventListener('campus-planner:courses-changed', (event) => {
   id: '稳定的UUID或导入ID',
   name: 'ネットワーク演習',  // 必填，最多60字符
   day: 0,                   // 周一=0，周六=5，周日=6
-  period: 1,                // 第一时限=0，第五时限=4
+  startTime: '10:40',       // HH:MM，精确到分钟
+  endTime: '12:10',         // 同一天内，晚于开始时间
   room: '情報棟 302',         // 最多40字符
   teacher: '田中先生',        // 最多40字符
   color: 'sage',            // sage/blue/peach/lavender/sand/rose
@@ -40,7 +41,7 @@ window.addEventListener('campus-planner:courses-changed', (event) => {
 }
 ```
 
-一个记录代表每周重复的一个授课时段；同一科目在不同日／时限上有不同ID。编辑保留ID，新建生成UUID，导入保留文件中的ID。同一曜日、时限仅允许一条记录，JSON导入同样检查重复。
+一个记录代表每周重复的一个授课时段；同一科目在不同日期或时刻有不同 ID。编辑保留 ID，新建生成 UUID，导入保留文件中的 ID。同一天的授课时间不能重叠。读取旧版课表时会把课节编号转换为原有的开始／结束时刻。
 
 课题通过 `courseId` 引用该ID。课程删除时**不会级联删除任务**；课题模块保留任务，显示“授業削除済み”，并可在编辑时重新选择课程。
 
@@ -71,7 +72,7 @@ window.addEventListener('campus-planner:courses-changed', (event) => {
 课程只使用 `campus-planner.courses.v1`：
 
 ```js
-{ schemaVersion: 1, courses: [], updatedAt: 'ISO 8601 timestamp 或 null' }
+{ schemaVersion: 2, courses: [], updatedAt: 'ISO 8601 timestamp 或 null' }
 ```
 
 课程模块不会使用 `localStorage.clear()`，也不会操作其他key。Todo、子任务和AI计划应使用各自的命名key。未确定联合迁移方案前，不要直接改写课程存储；应通过课程服务读取。

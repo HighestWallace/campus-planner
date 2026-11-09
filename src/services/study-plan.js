@@ -1,5 +1,4 @@
-import { periods } from '../data/timetable.js';
-import { isClockTime, localNow } from './local-time.js';
+import { clockMinutes as minutes, isTimeRange, localNow, timesOverlap } from './local-time.js';
 
 const priorities = { high: 0, normal: 1, low: 2 };
 
@@ -23,24 +22,16 @@ export function dateInWeek(week, day) {
   return date.toISOString().slice(0, 10);
 }
 
-function minutes(time) {
-  if (!isClockTime(time)) return NaN;
-  const [hour, minute] = time.split(':').map(Number);
-  return hour * 60 + minute;
-}
-
 function clock(value) {
   return `${String(Math.floor(value / 60)).padStart(2, '0')}:${String(value % 60).padStart(2, '0')}`;
 }
 
 function classesOn(courses, day) {
-  return courses.filter((course) => course.day === day)
-    .map((course) => periods[course.period]);
+  return courses.filter((course) => course.day === day);
 }
 
 export function isBlockedTime(block) {
-  return Number.isInteger(block?.day) && block.day >= 0 && block.day < 7
-    && isClockTime(block.startTime) && isClockTime(block.endTime) && block.startTime < block.endTime;
+  return Number.isInteger(block?.day) && block.day >= 0 && block.day < 7 && isTimeRange(block);
 }
 
 function blockedOn(settings, day) {
@@ -51,12 +42,12 @@ export function checkConditions(settings, tasks) {
   if (!settings.week || weekStart(settings.week) !== settings.week) throw new Error('対象の週を選択してください。');
   if (!settings.days.length) throw new Error('学習する曜日を1つ以上選択してください。');
   if (!(minutes(settings.startTime) < minutes(settings.endTime))) throw new Error('終了時間は開始時間より後に設定してください。');
-  if (!Number.isInteger(settings.dailyMinutes) || settings.dailyMinutes < 5 || settings.dailyMinutes > 720) {
-    throw new Error('1日の上限は5〜720分で入力してください。');
+  if (!Number.isInteger(settings.dailyMinutes) || settings.dailyMinutes < 1 || settings.dailyMinutes > 720) {
+    throw new Error('1日の上限は1〜720分で入力してください。');
   }
   if (!tasks.length) throw new Error('計画に含める未完了の課題を選択してください。');
-  if (tasks.some((task) => !Number.isInteger(task.minutes) || task.minutes < 5 || task.minutes > 10080)) {
-    throw new Error('課題の見積もり時間は5〜10080分で入力してください。');
+  if (tasks.some((task) => !Number.isInteger(task.minutes) || task.minutes < 1 || task.minutes > 10080)) {
+    throw new Error('課題の見積もり時間は1〜10080分で入力してください。');
   }
 }
 
@@ -67,13 +58,12 @@ export function availableSlots(settings, courses, now = localNow()) {
     const end = minutes(settings.endTime);
     let start = Math.max(minutes(settings.startTime), date === now.date ? minutes(now.time) + 1 : 0);
     const slots = [];
-    const occupied = classesOn(courses, day).concat(blockedOn(settings, day)
-      .map((block) => ({ start: block.startTime, end: block.endTime })))
-      .sort((a, b) => a.start.localeCompare(b.start));
-    for (const period of occupied) {
-      const nextEnd = Math.min(end, minutes(period.start));
+    const occupied = classesOn(courses, day).concat(blockedOn(settings, day))
+      .sort((a, b) => a.startTime.localeCompare(b.startTime));
+    for (const block of occupied) {
+      const nextEnd = Math.min(end, minutes(block.startTime));
       if (start < nextEnd) slots.push({ day, startTime: clock(start), endTime: clock(nextEnd) });
-      start = Math.max(start, minutes(period.end));
+      start = Math.max(start, minutes(block.endTime));
     }
     if (start < end) slots.push({ day, startTime: clock(start), endTime: clock(end) });
     return slots;
@@ -140,17 +130,17 @@ export function checkPlan(settings, tasks, courses, sessions, now = localNow()) 
     if (!session.title.trim()) throw new Error(`${prefix}の作業名を入力してください。`);
     if (!settings.days.includes(day)) throw new Error(`${prefix}は学習できる曜日を選択してください。`);
     if (!(start < end && start >= minutes(settings.startTime) && end <= minutes(settings.endTime))) {
-      throw new Error(`${prefix}は設定した時間帯の範囲で、開始と終了を入力してください。`);
+      throw new Error(`${prefix}の開始・終了時刻を、設定した時刻の範囲内にしてください。`);
     }
     const date = dateInWeek(settings.week, day);
     if (date < now.date || (date === now.date && startTime <= now.time)) {
       throw new Error(`${prefix}の開始時刻が過ぎています。`);
     }
-    if (classesOn(courses, day).some((period) => startTime < period.end && period.start < endTime)) {
+    if (classesOn(courses, day).some((course) => timesOverlap(session, course))) {
       throw new Error(`${prefix}が授業と重複しています。`);
     }
-    if (blockedOn(settings, day).some((block) => startTime < block.endTime && block.startTime < endTime)) {
-      throw new Error(`${prefix}が学習できない時間帯と重複しています。`);
+    if (blockedOn(settings, day).some((block) => timesOverlap(session, block))) {
+      throw new Error(`${prefix}が学習できない時間と重複しています。`);
     }
     if (task.dueDate && `${date}T${endTime}` > deadline(task)) {
       throw new Error(`${prefix}が「${task.title}」の締切を過ぎています。`);

@@ -6,7 +6,7 @@ import { localNow } from '../src/services/local-time.js';
 const settings = {
   week: '2026-11-09', days: [0, 1], startTime: '16:30', endTime: '20:00', dailyMinutes: 60,
 };
-const courses = [{ day: 0, period: 4 }];
+const courses = [{ day: 0, startTime: '16:20', endTime: '17:50' }];
 const now = { date: '2026-11-09', time: '15:00' };
 const urgent = { id: 'urgent', title: 'レポート', priority: 'normal', dueDate: '2026-11-09', dueTime: '18:20', minutes: 50 };
 const flexible = { id: 'flexible', title: '復習', priority: 'high', dueDate: '', dueTime: '', minutes: 80 };
@@ -42,7 +42,7 @@ test('edited plans cannot overlap, exceed availability or daily limits, or miss 
   assert.throws(() => checkPlan(settings, tasks, courses, [{ ...session, endTime: '18:21' }], now), /締切/);
   assert.throws(() => checkPlan(settings, tasks, courses, [session, session], now), /別の学習予定と重複/);
   assert.throws(() => checkPlan(settings, tasks, courses, [{ ...session, day: 2 }], now), /学習できる曜日/);
-  assert.throws(() => checkPlan(settings, tasks, courses, [{ ...session, endTime: '20:01' }], now), /時間帯/);
+  assert.throws(() => checkPlan(settings, tasks, courses, [{ ...session, endTime: '20:01' }], now), /設定した時刻/);
   assert.throws(() => checkPlan(settings, tasks, courses, [{ ...session, taskId: 'flexible', endTime: '19:00' }], now), /1日の上限/);
 });
 
@@ -78,7 +78,7 @@ test('work mornings are unavailable during generation and after editing a plan',
   const sessions = schedule(conditions, [task], availableSlots(conditions, [], now));
   assert.deepEqual(sessions.map(({ day, startTime }) => [day, startTime]), [[1, '12:00'], [2, '12:00'], [4, '12:00']]);
   assert.deepEqual(checkPlan(conditions, [task], [], sessions, now), []);
-  assert.throws(() => checkPlan(conditions, [task], [], [{ ...sessions[0], startTime: '07:30', endTime: '08:10' }], now), /学習できない時間帯/);
+  assert.throws(() => checkPlan(conditions, [task], [], [{ ...sessions[0], startTime: '07:30', endTime: '08:10' }], now), /学習できない時間/);
 });
 
 test('weekends take priority even for a task due within the selected week', () => {
@@ -89,4 +89,28 @@ test('weekends take priority even for a task due within the selected week', () =
   assert.deepEqual(sessions.map(({ day, endTime }) => [day, endTime]), [[1, '16:50'], [5, '18:00'], [6, '18:00']]);
   const earlier = schedule(conditions, [{ ...task, dueDate: '2026-11-10' }], slots, { dayOrder: [5, 6, 1] });
   assert.deepEqual(earlier.map(({ day }) => day), [1]);
+});
+
+test('scheduling and save validation use each time boundary returned by AI', () => {
+  const blockedTimes = [
+    { day: 1, startTime: '08:15', endTime: '11:45' },
+    { day: 5, startTime: '00:00', endTime: '10:30' },
+    { day: 6, startTime: '00:00', endTime: '11:15' },
+  ];
+  const conditions = { ...settings, days: [1, 5, 6], startTime: '08:15', dailyMinutes: 90, blockedTimes };
+  const task = { ...flexible, minutes: 270 };
+  const sessions = schedule(conditions, [task], availableSlots(conditions, [], now), { dayOrder: [5, 6, 1] });
+  assert.deepEqual(sessions.map(({ day, startTime }) => [day, startTime]), [[1, '11:45'], [5, '10:30'], [6, '11:15']]);
+  assert.deepEqual(checkPlan(conditions, [task], [], sessions, now), []);
+  assert.throws(() => checkPlan(conditions, [task], [], [{ ...sessions[2], startTime: '10:45' }], now), /学習できない時間/);
+});
+
+test('a class and a study session can be separated by an exact one-minute boundary', () => {
+  const conditions = { ...settings, days: [1], startTime: '09:13', endTime: '09:17', dailyMinutes: 1 };
+  const classes = [{ day: 1, startTime: '09:13', endTime: '09:16' }];
+  const task = { ...flexible, minutes: 1 };
+  const sessions = schedule(conditions, [task], availableSlots(conditions, classes, now));
+  assert.deepEqual(sessions.map(({ startTime, endTime }) => [startTime, endTime]), [['09:16', '09:17']]);
+  assert.deepEqual(checkPlan(conditions, [task], classes, sessions, now), []);
+  assert.throws(() => checkPlan(conditions, [task], classes, [{ ...sessions[0], startTime: '09:15', endTime: '09:16' }], now), /授業と重複/);
 });

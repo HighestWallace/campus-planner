@@ -2,6 +2,7 @@
 import { icon } from './components/icons.js';
 import { escapeHtml as html } from './components/html.js';
 import { weekdays } from './data/timetable.js';
+import { formatTimeRange } from './services/local-time.js';
 import { TASK_STORAGE_KEY, priorityLabels, taskPriorities, dueAt, dueStatus, sortTasks, filterTasks, getTaskStats, parseTaskBackup, assertTaskBackupSize } from './services/task-store.js';
 import { taskStore } from './services/tasks.js';
 import { api } from './services/api.js';
@@ -52,12 +53,12 @@ function courseIndex() {
 /** 同じ科目（授業名＋授業コード）の複数コマを1つの選択肢にまとめます。 */
 function courseGroups(courses) {
   const groups = new Map();
-  for (const course of [...courses].sort((a, b) => a.day - b.day || a.period - b.period)) {
+  for (const course of [...courses].sort((a, b) => a.day - b.day || a.startTime.localeCompare(b.startTime))) {
     const key = `${course.name}\u0000${course.code}`;
     if (!groups.has(key)) groups.set(key, { name: course.name, code: course.code, color: course.color, ids: [], slots: [] });
     const group = groups.get(key);
     group.ids.push(course.id);
-    group.slots.push(`${weekdays[course.day]}${course.period + 1}`);
+    group.slots.push(`${weekdays[course.day]} ${formatTimeRange(course)}`);
   }
   return [...groups.values()].sort((a, b) => a.name.localeCompare(b.name, 'ja'));
 }
