@@ -2,7 +2,7 @@
 
 大学生向けの時間割・課題／Todo管理アプリ。原生 HTML、CSS、JavaScript，无运行时依赖。
 
-当前已完成 **CHEN MINGDONG / メンバーA 的非 AI 时间割功能** 与 **SHEN JIAYU / メンバーB 的非 AI 课题・Todo 功能**，两者已在同一页面整合。AI 功能保留入口，尚未接入。
+已整合课表、课题／Todo 和每周学习计划。课表与学习计划由 CHEN MINGDONG（メンバーA）负责，课题／Todo 由 SHEN JIAYU（メンバーB）负责。
 
 ## 本地运行
 
@@ -10,7 +10,7 @@
 python3 -m http.server 5173 --bind 127.0.0.1
 ```
 
-打开 <http://127.0.0.1:5173>。页面使用 ES modules，需要 HTTP 服务。初次访问为空课表，可自行添加课程，或主动选择“サンプル授業を登録”。
+打开 <http://127.0.0.1:5173>。Python 命令只负责提供静态文件。应用在浏览器运行，无需 Node.js 或后端。初次访问为空课表，可自行添加课程，或主动选择“サンプル授業を登録”。
 
 ## 已完成
 
@@ -37,17 +37,26 @@ python3 -m http.server 5173 --bind 127.0.0.1
 
 课表是**每周重复的单学期课程表**，切换周次只改变日期，不创建独立的一周数据。当前使用 2026 年度后期的学期标识，五个固定时限；请按学校实际时间修改 `src/data/timetable.js`。
 
-数据只保存到当前浏览器、当前站点地址；不会上传或跨设备同步。课程与课题分别备份：课程备份不含课题，课题备份不含课程（课题通过课程 ID 关联）。`localhost` 和 `127.0.0.1` 是不同的保存位置。
+保存的数据位于当前浏览器和站点地址。点击 AI 生成时，会向 DeepSeek 发送生成所需的内容。课程与课题分别备份：课程备份不含课题，课题备份不含课程（课题通过课程 ID 关联）。学习计划使用独立的浏览器存储。`localhost` 和 `127.0.0.1` 是不同的保存位置。
 
-## 预留部分
+## 学习计划（メンバーA）
 
-- `#study-plan`：AI 条件表单、空状态及结果示例；真实生成、计划编辑、验证和保存未实现。
-- `src/services/api.js`：`generateStudyPlan`、`extractTask`、`decomposeTask` 占位函数，不进行网络通信。
-- 课题页“文章から課題を追加”：已调用 `api.extractTask`，目前失败时会把输入的文章填入新增对话框，由用户手动补全；接入后端后改为填入抽取结果，仍需用户确认后保存。
-- 课题页“タスク分解”：仅展示预留说明，子任务数据结构和 UI 待接入 `decomposeTask` 时确定。
-- Node.js／Express 后端、LLM、课题关联及双方联调：后续实现。
+1. 在「課題・Todo」登记待办，进入「AI学習計画」选择目标周、可用日期和时间、每日上限，并勾选课题、调整剩余耗时（默认每项 60 分钟）。
+2. 选「AIを使わずに作成」直接排程。使用 AI 时，在项目根目录（与 `index.html` 同级）创建 `deepseek.local.json` 并填入自己的 DeepSeek 密钥。该文件已加入 `.gitignore`。
 
-协作接入约定见 [docs/integration.md](docs/integration.md)。课程模块不会读取、修改或删除队友的任务数据。
+   ```json
+   {
+     "apiKey": "sk-替换为你自己的DeepSeek密钥",
+     "model": "deepseek-flash"
+   }
+   ```
+
+3. 点「AIで学習計画を作成」。应用每次自动读取根目录的配置，并通过 [DeepSeek Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion/) 直连 API。请使用上述绑定到 `127.0.0.1` 的静态服务。本地配置包含密钥，发布静态文件时须排除该文件。
+4. 检查、修改、增删学习时段后点击「確認して保存」。系统检查与课程、其他学习时段的重叠，以及任务截止时间、可用时段和每日上限。安排不下的任务会显示缺少的分钟数。保存后选择相同的周即可恢复计划。
+
+课表的占用时间在浏览器内计算。AI 请求包含选中课题的标题、截止、优先级、预计耗时、可用时段和学习偏好。由 DeepSeek 提议任务优先顺序、学习内容和偏好日期，浏览器根据截止时间和课表分配实际时间。
+
+B 的自然语言抽取和任务拆分保留原有入口。共用 DeepSeek 客户端及数据格式见 [协作接入约定](docs/integration.md)。
 
 ## 目录
 
@@ -61,7 +70,9 @@ src/data/timetable.js           时限、曜日、颜色与类别
 src/data/demo.js                主动加载的示例课程
 src/services/course-store.js   校验、重叠判断与数据持久化
 src/services/courses.js        浏览器内共享的课程服务
-src/services/api.js            AI 共通接口占位
+src/services/api.js            DeepSeek 共用客户端
+src/services/study-plan.js     学习排程和校验
+src/study-plan-view.js         学习计划表单、编辑与本地保存
 src/services/task-store.js     课题校验、排序、筛选与数据持久化（メンバーB）
 src/services/tasks.js          浏览器内共享的课题服务
 src/todo-view.js               课题・Todo 页面、对话框与操作流程
@@ -71,7 +82,7 @@ tests/task-store.test.js       课题数据层自动化测试
 
 ## 验证
 
-运行测试需要 Node.js，无需安装依赖：
+开发时可用仓库现有的 JavaScript 测试命令。运行网页本身无需 Node.js。
 
 ```sh
 npm test

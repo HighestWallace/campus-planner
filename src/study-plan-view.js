@@ -1,0 +1,257 @@
+import { icon } from './components/icons.js';
+import { escapeHtml as html } from './components/html.js';
+import { weekdays } from './data/timetable.js';
+import { api } from './services/api.js';
+import { courseStore } from './services/courses.js';
+import { taskStore } from './services/tasks.js';
+import { availableSlots, checkConditions, checkPlan, dateInWeek, schedule, tokyoNow, weekStart } from './services/study-plan.js';
+
+let week = weekStart(tokyoNow().date);
+const drafts = new Map();
+const keyFor = (date) => `campus-planner.study-plan.v1.${date}`;
+const isTime = (value) => typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
+const isDay = (value) => Number.isInteger(value) && value >= 0 && value < 7;
+
+function currentDraft() {
+  if (drafts.has(week)) return drafts.get(week);
+  const draft = {
+    settings: { week, days: [0, 1, 2, 3, 4], startTime: '16:30', endTime: '20:00', dailyMinutes: 90, preferences: '' },
+    estimates: new Map(), sessions: [], shortages: [], ready: false, saved: false, busy: false, error: '',
+  };
+  try {
+    draft.raw = localStorage.getItem(keyFor(week));
+    if (draft.raw !== null) {
+      const { settings, estimates, sessions, shortages } = JSON.parse(draft.raw);
+      if (settings?.week !== week || !Array.isArray(settings.days) || !settings.days.every(isDay)
+        || !isTime(settings.startTime) || !isTime(settings.endTime) || !Number.isInteger(settings.dailyMinutes)
+        || typeof settings.preferences !== 'string'
+        || !Array.isArray(estimates) || !estimates.every((entry) => Array.isArray(entry) && typeof entry[0] === 'string'
+          && typeof entry[1]?.selected === 'boolean' && Number.isInteger(entry[1]?.minutes))
+        || !Array.isArray(sessions) || !sessions.every((item) => typeof item?.taskId === 'string'
+          && typeof item.title === 'string' && isDay(item.day) && isTime(item.startTime) && isTime(item.endTime))
+        || !Array.isArray(shortages) || !shortages.every((item) => typeof item?.title === 'string' && Number.isInteger(item.minutes))) {
+        throw new Error();
+      }
+      Object.assign(draft, { settings, estimates: new Map(estimates), sessions, shortages, ready: true, saved: true });
+    }
+  } catch {
+    draft.storageError = '保存済みの計画を読み込めません。元のデータは保持しています。';
+  }
+  drafts.set(week, draft);
+  return draft;
+}
+
+function estimate(draft, task) {
+  return draft.estimates.get(task.id) ?? { selected: !draft.raw, minutes: 60 };
+}
+
+function selectedTasks(draft) {
+  return taskStore.getTasks().filter((task) => !task.completed && estimate(draft, task).selected)
+    .map((task) => ({ ...task, minutes: estimate(draft, task).minutes }));
+}
+
+function readSources() {
+  courseStore.reload();
+  taskStore.reload();
+  const issue = courseStore.getStatus().issue ?? taskStore.getStatus().issue;
+  if (issue) throw new Error(issue.message);
+  return courseStore.getCourses();
+}
+
+function taskControls(draft) {
+  const tasks = taskStore.getTasks().filter((task) => !task.completed);
+  if (!tasks.length) return '<p class="form-info">計画を作るには、課題・Todoに未完了の項目を登録してください。</p>';
+  return `<details class="plan-tasks" ${draft.tasksOpen ? 'open' : ''}><summary>対象の課題と見積もり（${tasks.length}件）</summary><p class="field-hint">初期値は1件60分です。対象と残りの作業時間を調整できます。</p><div class="plan-task-list">${tasks.map((task) => {
+    const { selected, minutes } = estimate(draft, task);
+    return `<div class="plan-task-row"><label><input type="checkbox" data-plan-task="${html(task.id)}" name="selected" ${selected ? 'checked' : ''}> ${html(task.title)}</label><label class="field"><span class="sr-only">${html(task.title)}の残り時間（分）</span><input type="number" data-plan-task="${html(task.id)}" name="minutes" inputmode="numeric" value="${html(minutes || '')}" ${selected ? '' : 'disabled'}></label></div>`;
+  }).join('')}</div></details>`;
+}
+
+function sessionEditor(session, index, tasks) {
+  const missing = !tasks.some((task) => task.id === session.taskId);
+  return `<fieldset class="plan-session-editor" data-session="${index}">
+    <legend>予定 ${index + 1}</legend>
+    <label class="field">課題<select name="taskId">${missing ? `<option value="${html(session.taskId)}" selected>課題を選び直してください</option>` : ''}${tasks.map((task) => `<option value="${html(task.id)}" ${session.taskId === task.id ? 'selected' : ''}>${html(task.title)}</option>`).join('')}</select></label>
+    <label class="field">作業名<input name="title" value="${html(session.title)}" maxlength="80" required></label>
+    <label class="field">曜日<select name="day">${weekdays.map((_, day) => `<option value="${day}" ${session.day === day ? 'selected' : ''}>${weekdays[day]}曜日</option>`).join('')}</select></label>
+    <div class="form-row"><label class="field">開始<input name="startTime" type="time" value="${html(session.startTime)}" required></label><label class="field">終了<input name="endTime" type="time" value="${html(session.endTime)}" required></label></div>
+    <button class="button danger" type="button" data-plan-action="remove" data-index="${index}">この予定を削除</button>
+  </fieldset>`;
+}
+
+export function studyPlanPanels() {
+  const draft = currentDraft();
+  const { settings, busy, sessions, saved, ready, shortages } = draft;
+  const tasks = selectedTasks(draft);
+  return `<div class="plan-layout">
+    <section class="panel plan-settings"><div class="section-heading">${icon('settings')}<h2>計画の条件</h2></div>
+      <label class="field">対象の週（月曜始まり）<input id="plan-week" type="date" value="${week}" required ${busy ? 'disabled' : ''}></label>
+      <form id="plan-form"><fieldset ${busy ? 'disabled' : ''}>
+        <fieldset class="weekday-fieldset"><legend>学習する曜日</legend><div class="weekday-options">${weekdays.map((day, i) => `<label><input type="checkbox" name="days" value="${i}" ${settings.days.includes(i) ? 'checked' : ''}><span>${day}</span></label>`).join('')}</div></fieldset>
+        <div class="form-row"><label class="field">開始時間<input type="time" name="startTime" value="${html(settings.startTime)}" required></label><label class="field">終了時間<input type="time" name="endTime" value="${html(settings.endTime)}" required></label></div>
+        <label class="field">1日の学習上限（分）<input type="number" name="dailyMinutes" value="${html(settings.dailyMinutes || '')}" min="5" max="720" required></label>
+        ${taskControls(draft)}
+        <label class="field">学習の希望（AI生成時）<textarea name="preferences" rows="3" maxlength="500" placeholder="例：金曜日は軽めに。">${html(settings.preferences)}</textarea></label>
+        <p class="field-hint">AI生成時はプロジェクト直下の deepseek.local.json を読み込みます。選んだ課題の名前・締切・見積もり、空き時間、学習の希望をDeepSeekに送信します。</p>
+        <div class="plan-generate">
+          <button class="button primary full-width" type="submit" value="ai">${icon('sparkles')}${busy ? 'AIが作成中…' : 'AIで学習計画を作成'}</button>
+          <button class="button secondary full-width" type="submit" value="local">AIを使わずに作成</button>
+        </div>
+      </fieldset></form>
+    </section>
+    <section class="panel plan-result" aria-busy="${busy}">
+      <div class="panel-heading"><div class="panel-title"><h2>週間学習プラン</h2><span class="subtle-tag">JST</span></div><span class="result-status" role="status">${busy ? '作成中' : saved ? '保存済み' : ready ? '未保存' : '未作成'}</span></div>
+      <div class="plan-body">
+        ${draft.storageError ? `<p class="form-error" role="alert">${html(draft.storageError)}</p>` : ''}
+        ${draft.error ? `<p id="plan-error" class="form-error" role="alert" tabindex="-1">${html(draft.error)}</p>` : ''}
+        ${shortages.length ? `<div class="form-info plan-shortage" role="status"><div><strong>学習時間が不足しています</strong><ul>${shortages.map((task) => `<li>${html(task.title)}：あと ${task.minutes} 分</li>`).join('')}</ul></div></div>` : ''}
+        ${sessions.length ? '' : `<div class="plan-empty">${icon('calendar')}<h2>${ready ? '予定がまだありません' : '空き時間から学習計画をつくる'}</h2><p>条件を選んで作成するか、予定を追加してください。</p></div>`}
+        <form id="plan-edit"><fieldset ${busy ? 'disabled' : ''}>
+          ${sessions.map((session, index) => sessionEditor(session, index, tasks)).join('')}
+          <div class="plan-actions">
+            <button class="button secondary" type="button" data-plan-action="add">予定を追加</button>
+            <button class="button primary" type="submit" ${ready && !draft.storageError ? '' : 'disabled'}>${icon('check')}確認して保存</button>
+          </div>
+        </fieldset></form>
+      </div>
+      <div class="result-footer">${icon('check')}週ごとに、このブラウザに保存します。${dateInWeek(week, 0)} 〜 ${dateInWeek(week, 6)}</div>
+    </section></div>`;
+}
+
+function markChanged(draft) {
+  draft.saved = false;
+  draft.shortages = [];
+  draft.error = '';
+  document.querySelector('.plan-shortage')?.remove();
+  document.querySelector('#plan-error')?.remove();
+  const status = document.querySelector('.plan-result .result-status');
+  if (status && draft.ready) status.textContent = '未保存';
+}
+
+export function handlePlanInput(input) {
+  const form = input.closest('form');
+  if (!['plan-form', 'plan-edit'].includes(form?.id)) return;
+  const draft = currentDraft();
+  if (input.dataset.planTask !== undefined) {
+    const id = input.dataset.planTask;
+    const entry = estimate(draft, { id });
+    entry[input.name] = input.name === 'selected' ? input.checked : Number(input.value);
+    draft.estimates.set(id, entry);
+    if (input.name === 'selected') {
+      input.closest('.plan-task-row').querySelector('[name="minutes"]').disabled = !input.checked;
+      const options = selectedTasks(draft);
+      for (const select of document.querySelectorAll('#plan-edit select[name="taskId"]')) {
+        const session = draft.sessions[Number(select.closest('[data-session]').dataset.session)];
+        const missing = !options.some((task) => task.id === session.taskId);
+        select.replaceChildren(...(missing ? [new Option('課題を選び直してください', session.taskId)] : []),
+          ...options.map((task) => new Option(task.title, task.id)));
+        select.value = session.taskId;
+      }
+    }
+  } else if (form.id === 'plan-form') {
+    if (input.name === 'days') draft.settings.days = [...form.querySelectorAll('[name="days"]:checked')].map((day) => Number(day.value));
+    else draft.settings[input.name] = input.name === 'dailyMinutes' ? Number(input.value) : input.value;
+  } else {
+    const index = Number(input.closest('[data-session]').dataset.session);
+    draft.sessions[index][input.name] = input.name === 'day' ? Number(input.value) : input.value;
+  }
+  markChanged(draft);
+}
+
+export function changePlanWeek(input, render) {
+  const next = weekStart(input.value);
+  if (next) week = next;
+  render();
+  document.querySelector('#plan-week')?.focus({ preventScroll: true });
+}
+
+export function handlePlanClick(button, render) {
+  const action = button.dataset.planAction;
+  if (!action) return false;
+  const draft = currentDraft();
+  if (draft.busy) return true;
+  markChanged(draft);
+  if (action === 'remove') draft.sessions.splice(Number(button.dataset.index), 1);
+  if (action === 'add') {
+    const task = selectedTasks(draft)[0];
+    if (!task) draft.error = '計画に含める未完了の課題を選択してください。';
+    else {
+      draft.sessions.push({
+        taskId: task.id, title: task.title, day: draft.settings.days[0] ?? 0,
+        startTime: draft.settings.startTime, endTime: '',
+      });
+      draft.ready = true;
+    }
+  }
+  render();
+  const target = draft.error ? '#plan-error' : action === 'add' ? '[data-session]:last-of-type [name="title"]' : '[data-plan-action="add"]';
+  document.querySelector(target)?.focus({ preventScroll: true });
+  return true;
+}
+
+function save(draft, tasks, courses) {
+  draft.shortages = checkPlan(draft.settings, tasks, courses, draft.sessions);
+  const key = keyFor(draft.settings.week);
+  if (localStorage.getItem(key) !== draft.raw) {
+    throw new Error('別のタブでこの週の計画が更新されました。内容を確認してからページを再読み込みしてください。');
+  }
+  const raw = JSON.stringify({
+    settings: draft.settings, estimates: tasks.map((task) => [task.id, estimate(draft, task)])
+      .concat([...draft.estimates].filter(([, entry]) => !entry.selected)),
+    sessions: draft.sessions, shortages: draft.shortages,
+  });
+  try {
+    localStorage.setItem(key, raw);
+  } catch {
+    throw new Error('計画を保存できませんでした。ブラウザの保存領域を確認してください。');
+  }
+  draft.raw = raw;
+  draft.saved = true;
+}
+
+export async function submitPlan(form, ai, render, notify) {
+  const draft = currentDraft();
+  if (draft.busy) return;
+  draft.error = '';
+  try {
+    const courses = readSources();
+    const tasks = selectedTasks(draft);
+    if (form.id === 'plan-edit') {
+      if (draft.storageError || !draft.ready) return;
+      save(draft, tasks, courses);
+      notify('学習計画を保存しました。');
+    } else {
+      checkConditions(draft.settings, tasks);
+      const slots = availableSlots(draft.settings, courses);
+      let advice;
+      if (ai && slots.length) {
+        draft.busy = true;
+        render();
+        advice = await api.generateStudyPlan({
+          week: draft.settings.week, timeZone: 'Asia/Tokyo', dailyMinutes: draft.settings.dailyMinutes,
+          preferences: draft.settings.preferences, slots,
+          tasks: tasks.map((task, i) => ({
+            task: i + 1, title: task.title, dueDate: task.dueDate, dueTime: task.dueTime,
+            minutes: task.minutes, priority: task.priority,
+          })),
+        });
+        if (!Array.isArray(advice.tasks) || !Array.isArray(advice.dayOrder)) {
+          throw new Error('DeepSeekの提案形式が正しくありません。再試行してください。');
+        }
+      }
+      const sessions = schedule(draft.settings, tasks, availableSlots(draft.settings, courses), advice);
+      draft.shortages = checkPlan(draft.settings, tasks, courses, sessions);
+      Object.assign(draft, { sessions, ready: true, saved: false });
+    }
+  } catch (error) {
+    draft.error = error.message;
+  } finally {
+    draft.busy = false;
+    render();
+    document.querySelector('#plan-error')?.focus({ preventScroll: true });
+  }
+}
+
+export function rememberPlanTaskList(details) {
+  if (details.matches?.('.plan-tasks') && details.isConnected) currentDraft().tasksOpen = details.open;
+}

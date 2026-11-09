@@ -4,7 +4,7 @@ import { demoCourses } from './data/demo.js';
 import { escapeHtml as html } from './components/html.js';
 import { COURSE_STORAGE_KEY, findConflict, conflictMessage, getTimetableStats, parseBackup } from './services/course-store.js';
 import { courseStore } from './services/courses.js';
-import { api } from './services/api.js';
+import { studyPlanPanels, handlePlanClick, changePlanWeek, handlePlanInput, submitPlan, rememberPlanTaskList } from './study-plan-view.js';
 import { taskStore } from './services/tasks.js';
 import { initTodo, todoPage, todoAsideCard, todoSettingsPanel, todoDialog, handleTodoClick, handleTodoChange, handleTodoSubmit, handleTodoStorage, handleTodoDialogClose, isTaskDialogOpen, preserveTodoDrafts } from './todo-view.js';
 
@@ -14,7 +14,7 @@ let editingCourse = null;
 let pendingDataAction = null;
 let pendingDataSuccess = '時間割を保存しました。';
 let externalChange = false;
-const state = { view: 'timetable', layout: 'grid', weekOffset: 0, category: 'all', planPreview: false };
+const state = { view: 'timetable', layout: 'grid', weekOffset: 0, category: 'all' };
 const today = new Date();
 const monday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - ((today.getDay() + 6) % 7));
 const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
@@ -215,24 +215,13 @@ function aiCard() {
 }
 
 function studyPlanPage() {
-  return `${pageHeading('MAKE TIME FOR LEARNING', '学びにも、いいリズムを。', '授業の合間に、あなたらしい学習のペースを。', '<span class="outline-tag">AI 機能は準備中</span>')}
-    <div class="plan-layout"><section class="panel plan-settings"><div class="section-heading">${icon('settings')}<h2>計画の条件</h2></div><form id="plan-form"><label class="field">対象の週<input type="date" name="week" value="${localDate(monday)}" required></label><fieldset class="weekday-fieldset"><legend>学習する曜日</legend><div class="weekday-options">${weekdays.map((day, i) => `<label><input type="checkbox" name="days" value="${i}" ${i < 5 ? 'checked' : ''}><span>${day}</span></label>`).join('')}</div></fieldset><div class="form-row"><label class="field">開始時間<input type="time" name="startTime" value="16:30" required></label><label class="field">終了時間<input type="time" name="endTime" value="20:00" required></label></div><label class="field">1日の学習時間<select name="dailyMinutes"><option value="60">1時間くらい</option><option value="90" selected>1時間30分くらい</option><option value="120">2時間くらい</option></select></label><label class="field">学習の希望<textarea name="preferences" rows="3" placeholder="例：金曜日は軽めに。試験勉強を優先したい。"></textarea></label><div class="form-info">${icon('info')}授業・課題と重ならない計画を提案する予定です。</div><button class="button primary full-width" type="submit">${icon('sparkles')}学習計画を生成</button><p class="field-hint centered">プレビュー版ではAPI通信を行いません</p></form></section>
-    <section class="panel plan-result"><div class="panel-heading"><div class="panel-title"><h2>今週の学習プラン</h2><span class="subtle-tag">PREVIEW</span></div><span class="result-status">${state.planPreview ? '表示サンプル' : '未生成'}</span></div>${state.planPreview ? planPreview() : `<div class="plan-empty"><div class="plan-illustration" aria-hidden="true"><span class="illustration-orbit"></span><div class="illustration-paper">${icon('sparkles')}<i></i><i></i><i></i><span>${icon('check')}</span></div><span class="illustration-spark">✦</span></div><span class="eyebrow">A PLAN THAT FITS YOUR LIFE</span><h2>ちょうどいい学習計画を、ここに。</h2><p>学習できる曜日と時間を設定して、<br>あなたの一週間に、学びの余白をつくりましょう。</p><div class="plan-steps"><span><b>01</b>条件を設定</span><span class="step-line"></span><span><b>02</b>AIが提案</span><span class="step-line"></span><span><b>03</b>確認して保存</span></div><button class="sample-button" type="button" data-action="show-plan-preview">表示サンプルを見る ${icon('arrow')}</button></div>`}<div class="result-footer">${icon('check')}生成後の計画は、内容を確認・修正してから保存できます。</div></section></div>`;
-}
-
-function planPreview() {
-  const samples = [
-    { day: 0, time: '16:30 – 17:30', title: 'ネットワーク演習の復習', detail: '授業ノートを整理し、理解を深める', color: 'sage', duration: '60分' },
-    { day: 1, time: '16:30 – 18:00', title: 'プログラミングの演習', detail: 'サンプルコードの確認と練習問題', color: 'peach', duration: '90分' },
-    { day: 2, time: '16:30 – 17:30', title: 'データベースの予習', detail: '次回の講義資料を読み、疑問点をまとめる', color: 'sand', duration: '60分' },
-  ];
-  return `<div class="sample-plan"><div class="form-info">${icon('info')}表示確認用のサンプルです。入力条件は反映されず、AI生成・重複・締切の検証は行っていません。</div><div class="sample-summary"><span>今週の学習時間<strong>3.5 <small>時間</small></strong></span><span>学習セッション<strong>3 <small>コマ</small></strong></span></div><div class="validation-tags"><span>授業との重複：未検証</span><span>締切：未検証</span></div>${samples.map((sample) => `<article class="plan-session"><div class="session-day">${weekdays[sample.day]}<small>${shortDate(new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + sample.day))}</small></div><div class="session-card ${sample.color}"><span class="session-time">${icon('clock')}${sample.time}<span>${sample.duration}</span></span><h3>${sample.title}</h3><p>${sample.detail}</p><button class="session-edit icon-button" data-action="edit-plan-preview" aria-label="${sample.title}の編集">${icon('settings')}</button></div></article>`).join('')}<div class="sample-actions"><button class="sample-button" data-action="hide-plan-preview">空の状態に戻る</button><button class="button primary" data-action="save-plan-preview">${icon('check')}確認して保存</button></div></div>`;
+  return `${pageHeading('MAKE TIME FOR LEARNING', '学びにも、いいリズムを。', '時間割と締切に合わせて、一週間の学習予定を立てましょう。')}${studyPlanPanels()}`;
 }
 
 function settingsPage() {
-  return `${pageHeading('A SPACE THAT WORKS FOR YOU', '学びの環境を、整える。', 'アプリの基本設定と、AI接続の準備状況。')}
+  return `${pageHeading('A SPACE THAT WORKS FOR YOU', '学びの環境を、整える。', 'アプリの基本設定と、AI接続。')}
     <div class="settings-layout"><section class="panel settings-panel"><div class="section-heading">${icon('calendar')}<h2>基本設定</h2></div><div class="setting-row"><div><strong>表示言語</strong><p>アプリの表示に使う言語</p></div><span class="setting-value">日本語</span></div><div class="setting-row"><div><strong>タイムゾーン</strong><p>授業・締切の日時に適用</p></div><span class="setting-value">Asia/Tokyo</span></div><div class="setting-row"><div><strong>対象学期</strong><p>現在表示している時間割</p></div><span class="setting-value">2026年度 後期</span></div><div class="setting-row"><div><strong>時間割の保存</strong><p>このブラウザに保存 · ${courses.length}コマ登録済み</p></div><span class="status-pill">localStorage · ${courseStore.getStatus().issue ? '要確認' : '有効'}</span></div><div class="backup-controls"><h3>時間割のバックアップ</h3><p>JSONファイルで保存・復元できます。課題やAI計画のデータは含みません（課題は「課題・Todoのデータ」から保存できます）。</p><div class="backup-buttons"><button class="button secondary" data-action="export-courses">${courseStore.getStatus().issue?.code === 'corrupt' ? '元データを保存' : 'ファイルに保存'}</button><button class="button secondary" data-action="import-courses">ファイルを読み込む</button><button class="button danger" data-action="reset-courses">時間割を初期化</button></div><input class="sr-only" type="file" id="import-file" accept=".json,application/json" aria-label="時間割のJSONファイル"></div></section>
-    <section class="panel settings-panel"><div class="section-heading">${icon('connection')}<h2>共通API接続</h2><span class="status-pill">未接続</span></div><p class="settings-description">AI学習計画・課題の抽出・タスク分解で共有する接続設定です。</p><div class="connection-flow"><span>${icon('grid')}ブラウザ</span>${icon('arrow')}<span>${icon('connection')}バックエンド</span>${icon('arrow')}<span>${icon('sparkles')}LLM API</span></div><label class="field">接続先のパス<input value="/api" disabled><small class="field-hint">バックエンドの実装時に設定します。</small></label><div class="api-endpoints"><div><code>POST /api/study-plan</code><span>AI学習計画</span></div><div><code>POST /api/tasks/extract</code><span>課題の抽出</span></div><div><code>POST /api/tasks/decompose</code><span>タスク分解</span></div></div><div class="form-info">${icon('info')}APIキーはバックエンドの環境変数で管理します。</div></section>${todoSettingsPanel()}</div>`;
+    <section class="panel settings-panel"><div class="section-heading">${icon('connection')}<h2>共通AI接続</h2></div><p class="settings-description">AI学習計画はブラウザからDeepSeekへ直接接続します。</p><div class="form-info">${icon('info')}APIキーはプロジェクト直下の deepseek.local.json から、AIを使用するたびに読み込みます。</div></section>${todoSettingsPanel()}</div>`;
 }
 
 function localDate(date) {
@@ -285,7 +274,7 @@ document.addEventListener('click', (event) => {
   }
   const button = event.target.closest('button');
   if (!button) return;
-  if (handleTodoClick(button)) return;
+  if (handlePlanClick(button, renderContent) || handleTodoClick(button)) return;
   if (button.dataset.view) {
     location.hash = button.dataset.view;
   } else if (button.dataset.layout) {
@@ -337,21 +326,14 @@ document.addEventListener('click', (event) => {
     document.querySelector('#data-dialog').close();
   } else if (button.dataset.action === 'retry-storage') {
     courseStore.reload(); shell();
-  } else if (button.dataset.action === 'show-plan-preview' || button.dataset.action === 'hide-plan-preview') {
-    state.planPreview = button.dataset.action === 'show-plan-preview';
-    // 結果領域だけを更新し、条件フォームの入力を保持します。
-    const holder = document.createElement('div');
-    holder.innerHTML = studyPlanPage();
-    document.querySelector('.plan-result').replaceWith(holder.querySelector('.plan-result'));
-    document.querySelector('.plan-result .sample-button').focus({ preventScroll: true });
-  } else if (button.dataset.action === 'edit-plan-preview') {
-    notify('計画の編集画面は今後実装予定です。');
-  } else if (button.dataset.action === 'save-plan-preview') {
-    notify('表示サンプルは保存されません。計画の保存機能は今後実装予定です。');
   }
 });
 
 document.addEventListener('change', async (event) => {
+  if (event.target.id === 'plan-week') {
+    changePlanWeek(event.target, renderContent);
+    return;
+  }
   if (await handleTodoChange(event)) return;
   if (event.target.closest('#course-form') && ['day', 'period'].includes(event.target.name)) checkSlot();
   if (event.target.id === 'import-file') await importCourses(event.target);
@@ -363,6 +345,11 @@ document.addEventListener('change', async (event) => {
 });
 
 document.addEventListener('submit', async (event) => {
+  if (['plan-form', 'plan-edit'].includes(event.target.id)) {
+    event.preventDefault();
+    await submitPlan(event.target, event.submitter?.value !== 'local', renderContent, notify);
+    return;
+  }
   if (await handleTodoSubmit(event)) return;
   if (event.target.id === 'course-form') {
     event.preventDefault();
@@ -389,27 +376,13 @@ document.addEventListener('submit', async (event) => {
       if (error.code === 'stale') document.querySelector('#confirm-data-change').disabled = true;
       renderContent();
     }
-  } else if (event.target.id === 'plan-form') {
-    event.preventDefault();
-    const data = new FormData(event.target);
-    const input = { ...Object.fromEntries(data), days: data.getAll('days').map(Number) };
-    if (!input.days.length) {
-      notify('学習する曜日を1つ以上選択してください。');
-      return;
-    }
-    if (input.startTime >= input.endTime) {
-      notify('終了時間は開始時間より後に設定してください。');
-      return;
-    }
-    try {
-      await api.generateStudyPlan(input);
-    } catch (error) {
-      notify(error.message);
-    }
   }
 });
 
+document.addEventListener('toggle', (event) => rememberPlanTaskList(event.target), true);
+
 document.addEventListener('input', (event) => {
+  handlePlanInput(event.target);
   if (event.target.name === 'name') event.target.setCustomValidity('');
 });
 
