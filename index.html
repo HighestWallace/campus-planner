@@ -7,15 +7,27 @@
     <meta name="description" content="Campus Planner — 授業と学びを、ひとつの場所に。" />
     <title>Campus Planner | 時間割</title>
     <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg" />
-    <link rel="stylesheet" href="./src/styles.css?v=todo" />
+    <link rel="stylesheet" href="./src/styles.css?v=study-plan-loading" />
     <script type="importmap">
-      {"imports": {"./src/data/timetable.js": "./src/data/timetable.js?v=todo"}}
+      {
+        "imports": {
+          "./src/data/timetable.js": "./src/data/timetable.js?v=todo",
+          "./src/study-plan-view.js": "./src/study-plan-view.js?v=study-plan-availability",
+          "./src/services/api.js": "./src/services/api.js?v=study-plan-availability",
+          "./src/services/study-plan.js": "./src/services/study-plan.js?v=study-plan-availability"
+        }
+      }
     </script>
-    <script type="module" src="./src/app.js?v=todo"></script>
+    <script type="module" src="./src/app.js?v=study-plan-loading"></script>
   </head>
   <body>
     <a class="skip-link" href="#main-content">メインコンテンツへ</a>
     <div id="app"></div>
+    <dialog id="plan-loading" class="course-dialog plan-loading" aria-labelledby="plan-loading-title" closedby="none">
+      <span class="plan-spinner" aria-hidden="true"></span>
+      <h2 id="plan-loading-title">AIが学習計画を作成しています</h2>
+      <p>結果が表示されるまでお待ちください。</p>
+    </dialog>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
   </body>
 </html>

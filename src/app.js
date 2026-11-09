@@ -10,6 +10,7 @@ import { taskStore } from './services/tasks.js';
 import { initTodo, todoPage, todoAsideCard, todoSettingsPanel, todoDialog, handleTodoClick, handleTodoChange, handleTodoSubmit, handleTodoStorage, handleTodoDialogClose, isTaskDialogOpen, preserveTodoDrafts } from './todo-view.js';
 
 const app = document.querySelector('#app');
+const planLoading = document.querySelector('#plan-loading');
 let courses = courseStore.getCourses();
 let editingCourse = null;
 let pendingDataAction = null;
@@ -21,6 +22,23 @@ const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() ==
 const dateAt = (day) => new Date(today.getFullYear(), today.getMonth(), today.getDate() - (today.getDay() + 6) % 7 + state.weekOffset * 7 + day);
 const shortDate = (date) => `${date.getMonth() + 1}/${date.getDate()}`;
 let toastTimer;
+
+function confirmLeavingDuringGeneration(event) {
+  event.preventDefault();
+  event.returnValue = true;
+}
+
+function setPlanLoading(active) {
+  if (active) {
+    planLoading.showModal();
+    window.addEventListener('beforeunload', confirmLeavingDuringGeneration);
+  } else {
+    window.removeEventListener('beforeunload', confirmLeavingDuringGeneration);
+    planLoading.close();
+  }
+}
+
+planLoading.addEventListener('cancel', (event) => event.preventDefault());
 
 function notify(message) {
   const toast = document.querySelector('#toast');
@@ -38,6 +56,7 @@ function storageBanner() {
 
 // 編集中のダイアログを残したまま、背面の表示を最新にします。
 function renderContent() {
+  if (planLoading.open) return;
   courses = courseStore.getCourses();
   // 課題画面の未送信の入力（クイック追加・文章入力）は再描画後に復元します。
   preserveTodoDrafts(() => { document.querySelector('#main-content').innerHTML = `${storageBanner()}${currentPage()}`; });
@@ -154,6 +173,7 @@ function sidebar() {
 }
 
 function shell() {
+  if (planLoading.open) return;
   today = new Date();
   courses = courseStore.getCourses();
   const titles = { timetable: '時間割', todo: '課題・Todo', 'study-plan': 'AI学習計画', settings: '設定' };
@@ -344,7 +364,7 @@ document.addEventListener('change', async (event) => {
 document.addEventListener('submit', async (event) => {
   if (['plan-form', 'plan-edit'].includes(event.target.id)) {
     event.preventDefault();
-    await submitPlan(event.target, event.submitter?.value !== 'local', renderContent, notify);
+    await submitPlan(event.target, event.submitter?.value !== 'local', renderContent, notify, setPlanLoading);
     return;
   }
   if (event.target.id === 'course-form') {
@@ -417,13 +437,17 @@ window.addEventListener('storage', (event) => {
 });
 
 function updateDefaultPlanWeek() {
-  if (state.view === 'study-plan' && refreshDefaultPlanWeek()) renderContent();
+  if (!planLoading.open && state.view === 'study-plan' && refreshDefaultPlanWeek()) renderContent();
 }
 
 window.addEventListener('focus', updateDefaultPlanWeek);
 window.setInterval(updateDefaultPlanWeek, 60_000);
 
 window.addEventListener('hashchange', () => {
+  if (planLoading.open) {
+    history.replaceState(history.state, '', '#study-plan');
+    return;
+  }
   viewFromHash();
   document.querySelector('#main-content').focus({ preventScroll: true });
   window.scrollTo({ top: 0, behavior: 'instant' });

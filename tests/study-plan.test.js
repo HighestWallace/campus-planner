@@ -70,3 +70,23 @@ test('AI advice stays with the original task when a different task disappears du
   assert.ok(sessions.length);
   assert.ok(sessions.every((session) => session.taskId === flexible.id && session.title === '復習問題を解く'));
 });
+
+test('work mornings are unavailable during generation and after editing a plan', () => {
+  const blockedTimes = [1, 2, 4].map((day) => ({ day, startTime: '00:00', endTime: '12:00' }));
+  const conditions = { ...settings, days: [1, 2, 4], startTime: '07:30', endTime: '20:00', dailyMinutes: 90, blockedTimes };
+  const task = { ...flexible, minutes: 270 };
+  const sessions = schedule(conditions, [task], availableSlots(conditions, [], now));
+  assert.deepEqual(sessions.map(({ day, startTime }) => [day, startTime]), [[1, '12:00'], [2, '12:00'], [4, '12:00']]);
+  assert.deepEqual(checkPlan(conditions, [task], [], sessions, now), []);
+  assert.throws(() => checkPlan(conditions, [task], [], [{ ...sessions[0], startTime: '07:30', endTime: '08:10' }], now), /学習できない時間帯/);
+});
+
+test('weekends take priority even for a task due within the selected week', () => {
+  const conditions = { ...settings, days: [1, 5, 6], dailyMinutes: 90 };
+  const task = { ...flexible, dueDate: '2026-11-15', minutes: 200 };
+  const slots = availableSlots(conditions, [], now);
+  const sessions = schedule(conditions, [task], slots, { dayOrder: [5, 6, 1] });
+  assert.deepEqual(sessions.map(({ day, endTime }) => [day, endTime]), [[1, '16:50'], [5, '18:00'], [6, '18:00']]);
+  const earlier = schedule(conditions, [{ ...task, dueDate: '2026-11-10' }], slots, { dayOrder: [5, 6, 1] });
+  assert.deepEqual(earlier.map(({ day }) => day), [1]);
+});

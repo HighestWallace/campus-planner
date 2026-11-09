@@ -4,7 +4,7 @@ import { weekdays } from './data/timetable.js';
 import { api } from './services/api.js';
 import { courseStore } from './services/courses.js';
 import { taskStore } from './services/tasks.js';
-import { availableSlots, checkConditions, checkPlan, dateInWeek, schedule, weekStart } from './services/study-plan.js';
+import { availableSlots, checkConditions, checkPlan, dateInWeek, isBlockedTime, schedule, weekStart } from './services/study-plan.js';
 import { isClockTime, localNow } from './services/local-time.js';
 
 let week;
@@ -34,6 +34,7 @@ function currentDraft() {
       if (settings?.week !== week || !Array.isArray(settings.days) || !settings.days.every(isDay)
         || !isClockTime(settings.startTime) || !isClockTime(settings.endTime) || !Number.isInteger(settings.dailyMinutes)
         || typeof settings.preferences !== 'string'
+        || (settings.blockedTimes !== undefined && (!Array.isArray(settings.blockedTimes) || !settings.blockedTimes.every(isBlockedTime)))
         || !Array.isArray(estimates) || !estimates.every((entry) => Array.isArray(entry) && typeof entry[0] === 'string'
           && typeof entry[1]?.selected === 'boolean' && Number.isInteger(entry[1]?.minutes))
         || !Array.isArray(sessions) || !sessions.every((item) => typeof item?.taskId === 'string'
@@ -89,35 +90,36 @@ function sessionEditor(session, index, tasks) {
 export function studyPlanPanels() {
   refreshDefaultPlanWeek();
   const draft = currentDraft();
-  const { settings, busy, sessions, saved, ready, shortages } = draft;
+  const { settings, sessions, saved, ready, shortages } = draft;
   const tasks = selectedTasks(draft);
   return `<div class="plan-layout">
     <section class="panel plan-settings"><div class="section-heading">${icon('settings')}<h2>計画の条件</h2></div>
-      <label class="field">対象の週（月曜始まり）<input id="plan-week" type="date" value="${week}" required ${busy ? 'disabled' : ''}></label>
-      <form id="plan-form"><fieldset ${busy ? 'disabled' : ''}>
+      <label class="field">対象の週（月曜始まり）<input id="plan-week" type="date" value="${week}" required></label>
+      <form id="plan-form"><fieldset>
         <fieldset class="weekday-fieldset"><legend>学習する曜日</legend><div class="weekday-options">${weekdays.map((day, i) => `<label><input type="checkbox" name="days" value="${i}" ${settings.days.includes(i) ? 'checked' : ''}><span>${day}</span></label>`).join('')}</div></fieldset>
         <div class="form-row"><label class="field">開始時間<input type="time" name="startTime" value="${html(settings.startTime)}" required></label><label class="field">終了時間<input type="time" name="endTime" value="${html(settings.endTime)}" required></label></div>
         <label class="field">1日の学習上限（分）<input type="number" name="dailyMinutes" value="${html(settings.dailyMinutes || '')}" min="5" max="720" required></label>
         ${taskControls(draft)}
         <label class="field">学習の希望（AI生成時）<textarea name="preferences" rows="3" maxlength="500" placeholder="例：金曜日は軽めに。">${html(settings.preferences)}</textarea></label>
         <div class="plan-generate">
-          <button class="button primary full-width" type="submit" value="ai">${icon('sparkles')}${busy ? 'AIが作成中…' : 'AIで学習計画を作成'}</button>
+          <button class="button primary full-width" type="submit" value="ai">${icon('sparkles')}AIで学習計画を作成</button>
           <button class="button secondary full-width" type="submit" value="local">AIを使わずに作成</button>
         </div>
       </fieldset></form>
     </section>
-    <section class="panel plan-result" aria-busy="${busy}">
-      <div class="panel-heading"><div class="panel-title"><h2>週間学習プラン</h2><span class="subtle-tag">現地時間</span></div><span class="result-status" role="status">${busy ? '作成中' : saved ? '保存済み' : ready ? '未保存' : '未作成'}</span></div>
+    <section class="panel plan-result">
+      <div class="panel-heading"><div class="panel-title"><h2 id="plan-result-title" tabindex="-1">週間学習プラン</h2><span class="subtle-tag">現地時間</span></div><span class="result-status" role="status">${saved ? '保存済み' : ready ? '未保存' : '未作成'}</span></div>
       <div class="plan-body">
         ${draft.storageError ? `<p class="form-error" role="alert">${html(draft.storageError)}</p>` : ''}
         ${draft.storageError && typeof draft.raw === 'string' ? `<div class="backup-buttons">
-          <button class="button secondary" type="button" data-plan-action="backup" ${busy ? 'disabled' : ''}>元データを保存</button>
-          <button class="button danger" type="button" data-plan-action="discard" ${busy ? 'disabled' : ''}>破損データを削除</button>
+          <button class="button secondary" type="button" data-plan-action="backup">元データを保存</button>
+          <button class="button danger" type="button" data-plan-action="discard">破損データを削除</button>
         </div>` : ''}
         ${draft.error ? `<p id="plan-error" class="form-error" role="alert" tabindex="-1">${html(draft.error)}</p>` : ''}
+        ${settings.blockedTimes?.length ? `<div class="form-info"><div><strong>AIが読み取った学習できない時間帯</strong><br>${settings.blockedTimes.map((block) => `${weekdays[block.day]}曜 ${block.startTime}–${block.endTime}`).join('、')}</div></div>` : ''}
         ${shortages.length ? `<div class="form-info plan-shortage" role="status"><div><strong>学習時間が不足しています</strong><ul>${shortages.map((task) => `<li>${html(task.title)}：あと ${task.minutes} 分</li>`).join('')}</ul></div></div>` : ''}
         ${sessions.length ? '' : `<div class="plan-empty">${icon('calendar')}<h2>${ready ? '予定がまだありません' : '空き時間から学習計画をつくる'}</h2><p>条件を選んで作成するか、予定を追加してください。</p></div>`}
-        <form id="plan-edit"><fieldset ${busy ? 'disabled' : ''}>
+        <form id="plan-edit"><fieldset>
           ${sessions.map((session, index) => sessionEditor(session, index, tasks)).join('')}
           <div class="plan-actions">
             <button class="button secondary" type="button" data-plan-action="add">予定を追加</button>
@@ -248,7 +250,7 @@ function save(draft, tasks, courses) {
   Object.assign(draft, { raw, estimates, saved: true });
 }
 
-export async function submitPlan(form, ai, render, notify) {
+export async function submitPlan(form, ai, render, notify, setLoading) {
   const draft = currentDraft();
   if (draft.busy) return;
   draft.error = '';
@@ -260,13 +262,14 @@ export async function submitPlan(form, ai, render, notify) {
       save(draft, tasks, courses);
       notify('学習計画を保存しました。');
     } else {
-      checkConditions(draft.settings, tasks);
-      const slots = availableSlots(draft.settings, courses);
+      let settings = draft.settings;
+      checkConditions(settings, tasks);
+      const slots = availableSlots(ai ? { ...settings, blockedTimes: [] } : settings, courses);
       let advice;
       const requestedTasks = tasks;
       if (ai && slots.length) {
         draft.busy = true;
-        render();
+        setLoading(true);
         advice = await api.generateStudyPlan({
           week: draft.settings.week, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, dailyMinutes: draft.settings.dailyMinutes,
           preferences: draft.settings.preferences, slots,
@@ -275,23 +278,30 @@ export async function submitPlan(form, ai, render, notify) {
             minutes: task.minutes, priority: task.priority,
           })),
         });
-        if (!Array.isArray(advice.tasks) || !Array.isArray(advice.dayOrder)) {
+        if (!Array.isArray(advice.tasks) || !Array.isArray(advice.dayOrder)
+          || !Array.isArray(advice.blockedTimes) || !advice.blockedTimes.every(isBlockedTime)) {
           throw new Error('DeepSeekの提案形式が正しくありません。再試行してください。');
         }
+        settings = { ...settings, blockedTimes: advice.blockedTimes };
         courses = readSources();
         tasks = selectedTasks(draft);
       }
       const now = localNow();
-      const sessions = schedule(draft.settings, tasks, availableSlots(draft.settings, courses, now), advice, requestedTasks);
-      draft.shortages = checkPlan(draft.settings, tasks, courses, sessions, now);
-      Object.assign(draft, { sessions, ready: true, saved: false });
+      const sessions = schedule(settings, tasks, availableSlots(settings, courses, now), advice, requestedTasks);
+      draft.shortages = checkPlan(settings, tasks, courses, sessions, now);
+      Object.assign(draft, { settings, sessions, ready: true, saved: false });
     }
   } catch (error) {
     draft.error = error.message;
   } finally {
+    const wasLoading = draft.busy;
     draft.busy = false;
+    if (wasLoading) setLoading(false);
     render();
-    if (draft.settings.week === week) document.querySelector('#plan-error')?.focus({ preventScroll: true });
+    if (draft.settings.week === week) {
+      const target = document.querySelector('#plan-error') ?? (wasLoading ? document.querySelector('#plan-result-title') : null);
+      target?.focus({ preventScroll: !wasLoading });
+    }
   }
 }
 

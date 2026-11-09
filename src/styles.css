@@ -293,6 +293,19 @@ legend { font-size: 11px; color: #6a7860; padding: 0; margin-bottom: 10px; }
 /* Dialog and feedback */
 .course-dialog { width: 470px; max-width: calc(100% - 30px); border: 1px solid #e0e6d7; border-radius: 12px; padding: 28px; color: #36462e; box-shadow: 0 20px 100px #20301e30; max-height: calc(100dvh - 40px); }
 .course-dialog::backdrop { background: #21302455; backdrop-filter: blur(3px); }
+.plan-loading { width: 360px; margin: auto; padding: 30px 24px; text-align: center; }
+.plan-loading h2 { margin-top: 16px; font-size: 16px; }
+.plan-loading p { margin-top: 8px; color: #65765e; font-size: 12px; }
+.plan-spinner {
+  display: inline-block;
+  width: 32px;
+  height: 32px;
+  border: 3px solid #dfe8d8;
+  border-top-color: var(--green);
+  border-radius: 50%;
+  animation: plan-spin .8s linear infinite;
+}
+@keyframes plan-spin { to { transform: rotate(360deg); } }
 .dialog-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 13px; }
 .dialog-heading h2 { font-size: 21px; margin-top: 10px; letter-spacing: .8px; }
 .dialog-description { font-size: 10px; color: #9ba68d; margin-bottom: 23px; line-height: 1.8; }
@@ -578,4 +591,5 @@ body:has(dialog[open]) { overflow: hidden; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; }
+  .plan-spinner { animation: none; }
 }

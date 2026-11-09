@@ -52,10 +52,10 @@ python3 -m http.server 5173 --bind 127.0.0.1
    }
    ```
 
-3. 点「AIで学習計画を作成」。应用每次自动读取根目录的配置，并通过 [DeepSeek Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion/) 直连 API。模型固定为 [DeepSeek V4.1 Flash（API 名 `deepseek-flash`）](https://api-docs.deepseek.com/updates/)，请求超时为 15 秒。
+3. 点「AIで学習計画を作成」。应用每次自动读取根目录的配置，并通过 [DeepSeek Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion/) 直连 API。模型固定为 [DeepSeek V4.1 Flash（API 名 `deepseek-flash`）](https://api-docs.deepseek.com/updates/)，请求超时为 45 秒。
 4. 检查、修改、增删学习时段后点击「確認して保存」。系统按浏览器本地时间检查已过去的时段、课程或学习时段重叠、截止时间、可用时段和每日上限。安排不下的任务会显示缺少的分钟数。保存后选择相同的周即可恢复计划。
 
-课表的占用时间在浏览器内计算。AI 请求包含选中课题的标题、截止、优先级、预计耗时、可用时段和学习偏好。由 DeepSeek 提议任务优先顺序、学习内容和偏好日期，浏览器根据截止时间和课表分配实际时间。
+课表的占用时间在浏览器内计算。AI 请求包含选中课题的标题、截止、优先级、预计耗时、可用时段和学习偏好。DeepSeek 提议任务顺序、学习内容和优先日期，并从学习偏好里提取不能安排的时间。未指定具体时间的「早上」按 00:00–12:00 处理。浏览器会显示识别出的时段，排程和保存时都会避开这些时段及已有课程。
 
 B 的自然语言抽取和任务拆分保留原有入口。共用 DeepSeek 客户端及数据格式见 [协作接入约定](docs/integration.md)。
 

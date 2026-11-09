@@ -35,8 +35,16 @@ function clock(value) {
 
 function classesOn(courses, day) {
   return courses.filter((course) => course.day === day)
-    .map((course) => periods[course.period])
-    .sort((a, b) => a.start.localeCompare(b.start));
+    .map((course) => periods[course.period]);
+}
+
+export function isBlockedTime(block) {
+  return Number.isInteger(block?.day) && block.day >= 0 && block.day < 7
+    && isClockTime(block.startTime) && isClockTime(block.endTime) && block.startTime < block.endTime;
+}
+
+function blockedOn(settings, day) {
+  return (settings.blockedTimes ?? []).filter((block) => block.day === day);
 }
 
 export function checkConditions(settings, tasks) {
@@ -59,7 +67,10 @@ export function availableSlots(settings, courses, now = localNow()) {
     const end = minutes(settings.endTime);
     let start = Math.max(minutes(settings.startTime), date === now.date ? minutes(now.time) + 1 : 0);
     const slots = [];
-    for (const period of classesOn(courses, day)) {
+    const occupied = classesOn(courses, day).concat(blockedOn(settings, day)
+      .map((block) => ({ start: block.startTime, end: block.endTime })))
+      .sort((a, b) => a.start.localeCompare(b.start));
+    for (const period of occupied) {
       const nextEnd = Math.min(end, minutes(period.start));
       if (start < nextEnd) slots.push({ day, startTime: clock(start), endTime: clock(nextEnd) });
       start = Math.max(start, minutes(period.end));
@@ -91,12 +102,12 @@ export function schedule(settings, tasks, slots, advice = {}, requestedTasks = t
     || (suggestions.get(a.id)?.rank ?? Infinity) - (suggestions.get(b.id)?.rank ?? Infinity)
     || priorities[a.priority] - priorities[b.priority]);
   const days = Array(7).fill(settings.dailyMinutes);
-  const free = slots.map((slot) => ({ day: slot.day, date: dateInWeek(settings.week, slot.day), start: minutes(slot.startTime), end: minutes(slot.endTime) }));
-  const preferred = [...free].sort((a, b) => order(a.day) - order(b.day));
+  const preferred = slots.map((slot) => ({ day: slot.day, date: dateInWeek(settings.week, slot.day), start: minutes(slot.startTime), end: minutes(slot.endTime) }))
+    .sort((a, b) => order(a.day) - order(b.day) || a.start - b.start);
   const sessions = [];
   for (const task of sorted) {
     let remaining = task.minutes;
-    for (const slot of effectiveDeadline(task) === '9999' ? preferred : free) {
+    for (const slot of preferred) {
       if (!remaining) break;
       if (task.dueDate && slot.date > task.dueDate) continue;
       const until = slot.date === task.dueDate ? Math.min(slot.end, minutes(task.dueTime || '23:59')) : slot.end;
@@ -137,6 +148,9 @@ export function checkPlan(settings, tasks, courses, sessions, now = localNow()) 
     }
     if (classesOn(courses, day).some((period) => startTime < period.end && period.start < endTime)) {
       throw new Error(`${prefix}が授業と重複しています。`);
+    }
+    if (blockedOn(settings, day).some((block) => startTime < block.endTime && block.startTime < endTime)) {
+      throw new Error(`${prefix}が学習できない時間帯と重複しています。`);
     }
     if (task.dueDate && `${date}T${endTime}` > deadline(task)) {
       throw new Error(`${prefix}が「${task.title}」の締切を過ぎています。`);
