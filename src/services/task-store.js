@@ -1,0 +1,255 @@
+// 課題・Todoのデータ層（メンバーB）。授業データ（campus-planner.courses.v1）には書き込みません。
+export const TASK_STORAGE_KEY = 'campus-planner.tasks.v1';
+export const TASK_SCHEMA_VERSION = 1;
+export const MAX_TASKS = 500;
+export const taskPriorities = ['high', 'normal', 'low'];
+export const priorityLabels = { high: '高', normal: '中', low: '低' };
+export const SOON_DAYS = 3;
+
+// 書き出し可能な最大データ量から導いた、読み込みファイルの上限。
+// 文字列項目（課題名80・授業名60・メモ2000字）は JSON で1文字最大6バイト（\uXXXX）になり得るため、
+// 1件あたり「文字数×6＋ID・日時・キー名・インデント用の余裕」で見積もります。
+const MAX_TEXT_CHARS_PER_TASK = 80 + 60 + 2000;
+const MAX_BYTES_PER_TASK = MAX_TEXT_CHARS_PER_TASK * 6 + 1024;
+export const MAX_TASK_BACKUP_BYTES = MAX_TASKS * MAX_BYTES_PER_TASK + 1024;
+
+export function assertTaskBackupSize(bytes) {
+  if (bytes > MAX_TASK_BACKUP_BYTES) {
+    throw new TaskError(`ファイルが大きすぎます。${Math.floor(MAX_TASK_BACKUP_BYTES / 1024 / 1024)}MB以下の課題バックアップを選択してください。`);
+  }
+}
+
+export class TaskError extends Error {
+  constructor(message, code = 'validation') {
+    super(message);
+    this.name = 'TaskError';
+    this.code = code;
+  }
+}
+
+function text(value, label, maxLength, required = false) {
+  if (value == null && !required) return '';
+  if (typeof value !== 'string') throw new TaskError(`${label}の形式が正しくありません。`);
+  const result = value.trim();
+  if (required && !result) throw new TaskError(`${label}を入力してください。`);
+  if (result.length > maxLength) throw new TaskError(`${label}は${maxLength}文字以内で入力してください。`);
+  return result;
+}
+
+function validDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [y, m, d] = value.split('-').map(Number);
+  const date = new Date(y, m - 1, d);
+  return date.getFullYear() === y && date.getMonth() === m - 1 && date.getDate() === d;
+}
+
+function timestamp(value, label) {
+  if (value == null || value === '') return null;
+  if (typeof value !== 'string' || !Number.isFinite(Date.parse(value))) throw new TaskError(`${label}の形式が正しくありません。`);
+  return value;
+}
+
+export function validateTask(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new TaskError('課題データの形式が正しくありません。');
+  if (typeof input.id !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(input.id)) throw new TaskError('課題IDの形式が正しくありません。');
+  const courseId = input.courseId == null ? '' : input.courseId;
+  if (typeof courseId !== 'string' || (courseId && !/^[a-zA-Z0-9_-]{1,100}$/.test(courseId))) throw new TaskError('関連する授業の形式が正しくありません。');
+  const dueDate = input.dueDate == null ? '' : input.dueDate;
+  if (typeof dueDate !== 'string' || (dueDate && !validDate(dueDate))) throw new TaskError('締切日の形式が正しくありません。');
+  const dueTime = input.dueTime == null ? '' : input.dueTime;
+  if (typeof dueTime !== 'string' || (dueTime && !/^([01]\d|2[0-3]):[0-5]\d$/.test(dueTime))) throw new TaskError('締切時刻の形式が正しくありません。');
+  if (dueTime && !dueDate) throw new TaskError('締切時刻を設定する場合は締切日も入力してください。');
+  const priority = input.priority == null ? 'normal' : input.priority;
+  if (!taskPriorities.includes(priority)) throw new TaskError('優先度を選択してください。');
+  if (input.completed != null && typeof input.completed !== 'boolean') throw new TaskError('完了状態の形式が正しくありません。');
+  const completed = Boolean(input.completed);
+  return {
+    id: input.id,
+    title: text(input.title, '課題名', 80, true),
+    courseId,
+    // 授業が削除された後も、どの授業の課題だったか表示できるよう名前を控えておきます。
+    courseName: courseId ? text(input.courseName, '授業名', 60) : '',
+    dueDate,
+    dueTime,
+    priority,
+    notes: text(input.notes, 'メモ', 2000),
+    completed,
+    completedAt: completed ? timestamp(input.completedAt, '完了日時') : null,
+    createdAt: timestamp(input.createdAt, '作成日時'),
+  };
+}
+
+function validateTasks(input) {
+  if (!Array.isArray(input) || input.length > MAX_TASKS) throw new TaskError(`課題は${MAX_TASKS}件まで登録できます。`);
+  const tasks = input.map(validateTask);
+  const ids = new Set();
+  for (const task of tasks) {
+    if (ids.has(task.id)) throw new TaskError('課題IDが重複しています。');
+    ids.add(task.id);
+  }
+  return tasks;
+}
+
+export function parseTaskBackup(serialized) {
+  let data;
+  try { data = JSON.parse(serialized); } catch { throw new TaskError('JSONファイルを読み込めません。ファイルの内容を確認してください。'); }
+  if (!data || data.schemaVersion !== TASK_SCHEMA_VERSION || data.kind !== 'tasks') throw new TaskError('課題・Todoのバックアップファイルではないか、対応していないバージョンです。');
+  const tasks = validateTasks(data.tasks);
+  if (data.updatedAt != null && (typeof data.updatedAt !== 'string' || !Number.isFinite(Date.parse(data.updatedAt)))) throw new TaskError('保存日時の形式が正しくありません。');
+  return { schemaVersion: TASK_SCHEMA_VERSION, kind: 'tasks', tasks, updatedAt: data.updatedAt || null };
+}
+
+/** 締切の瞬間（ローカル時刻）。時刻未設定の場合はその日の終わり。締切なしはnull。 */
+export function dueAt(task) {
+  if (!task.dueDate) return null;
+  const [y, m, d] = task.dueDate.split('-').map(Number);
+  const [hh, mm] = task.dueTime ? task.dueTime.split(':').map(Number) : [23, 59];
+  return new Date(y, m - 1, d, hh, mm, task.dueTime ? 0 : 59, task.dueTime ? 0 : 999);
+}
+
+const startOfDay = (date) => new Date(date.getFullYear(), date.getMonth(), date.getDate());
+
+/** 'overdue' | 'today' | 'soon' | 'later' | 'none' | 'done' */
+export function dueStatus(task, now = new Date()) {
+  if (task.completed) return 'done';
+  const due = dueAt(task);
+  if (!due) return 'none';
+  if (due < now) return 'overdue';
+  const days = Math.round((startOfDay(due) - startOfDay(now)) / 86400000);
+  if (days === 0) return 'today';
+  if (days <= SOON_DAYS) return 'soon';
+  return 'later';
+}
+
+/** 未完了 → 締切が近い順 → 締切なし → 優先度 → 作成順。完了済みは最近完了した順で最後に。 */
+export function sortTasks(tasks) {
+  const rank = { high: 0, normal: 1, low: 2 };
+  return [...tasks].sort((a, b) => {
+    if (a.completed !== b.completed) return a.completed ? 1 : -1;
+    if (a.completed) return (b.completedAt || '').localeCompare(a.completedAt || '');
+    const da = dueAt(a); const db = dueAt(b);
+    if (da && db && da - db) return da - db;
+    if (!da !== !db) return da ? -1 : 1;
+    if (rank[a.priority] !== rank[b.priority]) return rank[a.priority] - rank[b.priority];
+    return (a.createdAt || '').localeCompare(b.createdAt || '');
+  });
+}
+
+/**
+ * status: all | open | done | overdue
+ * course: all | none（授業に関係しないTodo） | missing（授業が削除済み） | 授業ID
+ */
+export function filterTasks(tasks, { status = 'all', course = 'all', courseIds = null, now = new Date() } = {}) {
+  return tasks.filter((task) => {
+    if (status === 'open' && task.completed) return false;
+    if (status === 'done' && !task.completed) return false;
+    if (status === 'overdue' && dueStatus(task, now) !== 'overdue') return false;
+    if (course === 'none') return !task.courseId;
+    if (course === 'missing') return Boolean(task.courseId && courseIds && !courseIds.has(task.courseId));
+    if (course !== 'all') return task.courseId === course;
+    return true;
+  });
+}
+
+export function getTaskStats(tasks, now = new Date()) {
+  const stats = { total: tasks.length, open: 0, done: 0, overdue: 0, dueSoon: 0 };
+  for (const task of tasks) {
+    const status = dueStatus(task, now);
+    if (task.completed) stats.done += 1; else stats.open += 1;
+    if (status === 'overdue') stats.overdue += 1;
+    if (status === 'today' || status === 'soon') stats.dueSoon += 1;
+  }
+  return stats;
+}
+
+export function createTaskStore(storage, { makeId = () => crypto.randomUUID(), now = () => new Date().toISOString() } = {}) {
+  let tasks = [];
+  let updatedAt = null;
+  let loadedRaw = null;
+  let issue = null;
+
+  function reload() {
+    try {
+      loadedRaw = storage.getItem(TASK_STORAGE_KEY);
+    } catch {
+      issue = { code: 'unavailable', message: 'ブラウザの保存領域を利用できません。ブラウザの設定を確認してから再読み込みしてください。' };
+      return;
+    }
+    try {
+      const data = loadedRaw === null ? { tasks: [], updatedAt: null } : parseTaskBackup(loadedRaw);
+      tasks = data.tasks;
+      updatedAt = data.updatedAt;
+      issue = null;
+    } catch {
+      // 破損データを空で上書きしないよう、書き込みを停止します。
+      issue = { code: 'corrupt', message: '保存済みの課題・Todoを読み込めません。元データは保持しています。設定から元データをバックアップし、正しいファイルを読み込むか課題を初期化してください。' };
+      tasks = [];
+      updatedAt = null;
+    }
+  }
+
+  function persist(next, { recover = false } = {}) {
+    if (issue && !recover) throw new TaskError(issue.message, issue.code);
+    const validated = validateTasks(next);
+    let actual;
+    try { actual = storage.getItem(TASK_STORAGE_KEY); } catch { throw new TaskError('保存領域にアクセスできません。入力内容を残しています。', 'storage'); }
+    if (actual !== loadedRaw) {
+      reload();
+      throw new TaskError('別のタブで課題が変更されました。最新の内容を確認してから、もう一度操作してください。', 'stale');
+    }
+    const nextUpdatedAt = now();
+    const serialized = JSON.stringify({ schemaVersion: TASK_SCHEMA_VERSION, kind: 'tasks', tasks: validated, updatedAt: nextUpdatedAt });
+    try { storage.setItem(TASK_STORAGE_KEY, serialized); } catch { throw new TaskError('課題を保存できませんでした。保存領域の空き容量やブラウザの設定を確認してください。入力内容は残っています。', 'storage'); }
+    tasks = validated;
+    updatedAt = nextUpdatedAt;
+    loadedRaw = serialized;
+    issue = null;
+  }
+
+  function assertOriginal(id, original) {
+    const task = tasks.find((item) => item.id === id);
+    if (!task || (original && JSON.stringify(task) !== JSON.stringify(original))) throw new TaskError('この課題は別のタブで変更・削除されました。画面を閉じ、最新の課題を開き直してください。', 'stale');
+    return task;
+  }
+
+  reload();
+  return {
+    getTasks: () => tasks.map((task) => ({ ...task })),
+    getStatus: () => ({ updatedAt, issue: issue && { ...issue } }),
+    reload,
+    create(input) {
+      const completed = Boolean(input.completed);
+      const task = validateTask({ ...input, id: makeId(), createdAt: now(), completed, completedAt: completed ? now() : null });
+      persist([...tasks, task]);
+      return { ...task };
+    },
+    update(id, input, original) {
+      const current = assertOriginal(id, original);
+      const completed = input.completed == null ? current.completed : Boolean(input.completed);
+      const completedAt = completed ? (current.completed ? current.completedAt : now()) : null;
+      const task = validateTask({ ...input, id, createdAt: current.createdAt, completed, completedAt });
+      persist(tasks.map((item) => item.id === id ? task : item));
+      return { ...task };
+    },
+    setCompleted(id, completed, original) {
+      const current = assertOriginal(id, original);
+      return this.update(id, { ...current, completed }, original);
+    },
+    remove(id, original) {
+      assertOriginal(id, original);
+      persist(tasks.filter((task) => task.id !== id));
+    },
+    removeCompleted() {
+      const remaining = tasks.filter((task) => !task.completed);
+      const removed = tasks.length - remaining.length;
+      if (removed) persist(remaining);
+      return removed;
+    },
+    replace(next) { persist(next, { recover: true }); },
+    exportJSON() {
+      if (issue?.code === 'corrupt') return loadedRaw;
+      if (issue) throw new TaskError(issue.message, issue.code);
+      return JSON.stringify({ schemaVersion: TASK_SCHEMA_VERSION, kind: 'tasks', tasks, updatedAt }, null, 2);
+    },
+  };
+}
