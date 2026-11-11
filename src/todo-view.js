@@ -3,7 +3,8 @@ import { icon } from './components/icons.js';
 import { escapeHtml as html } from './components/html.js';
 import { weekdays } from './data/timetable.js';
 import { formatTimeRange } from './services/local-time.js';
-import { TASK_STORAGE_KEY, priorityLabels, taskPriorities, dueAt, dueStatus, sortTasks, filterTasks, getTaskStats, parseTaskBackup, assertTaskBackupSize } from './services/task-store.js';
+import { TASK_STORAGE_KEY, MAX_SUBTASKS, MAX_SUBTASK_MINUTES, TaskError, priorityLabels, taskPriorities, dueAt, dueStatus, sortTasks, filterTasks, getTaskStats, parseTaskBackup, assertTaskBackupSize, subtaskSummary } from './services/task-store.js';
+import { EXTRACT_TEXT_MAX, buildExtractInput, normalizeExtraction, buildDecomposeInput, normalizeSubtasks, formatMinutes } from './services/task-ai.js';
 import { taskStore } from './services/tasks.js';
 import { api } from './services/api.js';
 
@@ -11,9 +12,23 @@ const filters = { status: 'open', course: 'all' };
 let editingTask = null;
 let externalChange = false;
 let pendingTaskSync = false;
+// AI 呼び出し中の状態。ダイアログを開き直したら古い結果を捨てるため、分解は番号で区別します。
+let extracting = false;
+let decomposeRun = 0;
+let openedFromExtraction = false;
 let ctx = { notify: () => {}, rerender: () => {}, renderContent: () => {}, confirmDataChange: () => {}, getCourses: () => [] };
 
-export function initTodo(context) { ctx = { ...ctx, ...context }; }
+export function initTodo(context) {
+  ctx = { ...ctx, ...context };
+  // サブタスク名で Enter を押しても課題を保存せず、次の行へ進みます（日本語入力の変換確定は除きます）。
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229 || !event.target.matches?.('.subtask-title')) return;
+    event.preventDefault();
+    const next = event.target.closest('.subtask-row').nextElementSibling;
+    if (next) next.querySelector('.subtask-title').focus();
+    else document.querySelector('[data-action="add-subtask"]')?.click();
+  });
+}
 
 // 再描画で消えないよう保持する、未送信の入力欄。
 const DRAFT_FIELDS = ['quick-title', 'quick-due', 'extract-text'];
@@ -55,10 +70,11 @@ function courseGroups(courses) {
   const groups = new Map();
   for (const course of [...courses].sort((a, b) => a.day - b.day || a.startTime.localeCompare(b.startTime))) {
     const key = `${course.name}\u0000${course.code}`;
-    if (!groups.has(key)) groups.set(key, { name: course.name, code: course.code, color: course.color, ids: [], slots: [] });
+    if (!groups.has(key)) groups.set(key, { name: course.name, code: course.code, color: course.color, ids: [], slots: [], times: [] });
     const group = groups.get(key);
     group.ids.push(course.id);
     group.slots.push(`${weekdays[course.day]} ${formatTimeRange(course)}`);
+    group.times.push({ day: course.day, startTime: course.startTime, endTime: course.endTime });
   }
   return [...groups.values()].sort((a, b) => a.name.localeCompare(b.name, 'ja'));
 }
@@ -111,10 +127,18 @@ function taskItem(task, byId, now) {
         ${course ? `<span class="task-course ${course.missing ? 'missing' : course.color}">${html(course.name)}${course.missing ? '<small>（授業削除済み）</small>' : ''}</span>` : '<span class="task-course plain">Todo</span>'}
         <span class="task-due">${icon('clock')}${html(dueText(task, now))}</span>
         ${task.priority !== 'normal' ? `<span class="task-priority ${task.priority}">優先度 ${priorityLabels[task.priority]}</span>` : ''}
+        ${subtaskChip(task)}
         ${task.notes ? `<span class="task-has-notes" title="メモあり">${icon('list')}</span>` : ''}
       </span>
     </button>
   </article>`;
+}
+
+function subtaskChip(task) {
+  const summary = subtaskSummary(task);
+  if (!summary.total) return '';
+  const rest = summary.remainingMinutes ? ` · 残り約${formatMinutes(summary.remainingMinutes)}` : '';
+  return `<span class="task-subtasks ${summary.done === summary.total ? 'all-done' : ''}" title="サブタスク ${summary.done}/${summary.total} 完了${rest}">${icon('check')}${summary.done}/${summary.total}${rest}</span>`;
 }
 
 function taskList(tasks, byId) {
@@ -184,11 +208,12 @@ function pageHeading() {
 }
 
 function extractCard() {
-  return `<section class="ai-card task-ai-card"><div class="ai-card-top"><span class="ai-icon">${icon('sparkles')}</span><span class="ai-beta">AI · 準備中</span></div><h2>文章から、<br>課題を追加。</h2><form id="extract-task-form"><label class="sr-only" for="extract-text">課題の文章</label><textarea id="extract-text" name="text" rows="3" maxlength="500" placeholder="例：金曜日までに情報処理のレポートを提出"></textarea><button class="button ai-button" type="submit">課題を読み取る ${icon('arrow')}</button></form><span class="ai-card-note">読み取った内容は、確認してから保存します。</span></section>`;
+  const disabled = extracting || taskStore.getStatus().issue ? 'disabled' : '';
+  return `<section class="ai-card task-ai-card" aria-busy="${extracting}"><div class="ai-card-top"><span class="ai-icon">${icon('sparkles')}</span><span class="ai-beta">AI · DeepSeek</span></div><h2>文章から、<br>課題を追加。</h2><form id="extract-task-form"><label class="sr-only" for="extract-text">課題の文章</label><textarea id="extract-text" name="text" rows="3" maxlength="${EXTRACT_TEXT_MAX}" placeholder="例：来週の金曜13時までに情報処理のレポート（A4・2枚）をMoodleで提出" ${extracting ? 'readonly' : ''}></textarea><button class="button ai-button" type="submit" id="extract-submit" ${disabled}>${extracting ? '読み取り中…' : `課題を読み取る ${icon('arrow')}`}</button></form><span class="ai-card-note">文章と授業名・時間をDeepSeekに送信します。読み取った内容は、確認してから保存します。</span></section>`;
 }
 
 function decomposeNote() {
-  return `<section class="todo-placeholder"><div class="aside-heading"><h2>${icon('sparkles')}タスク分解</h2><span class="outline-tag">COMING SOON</span></div><p>課題を「資料収集」「下書き」「見直し」などの<br>作業に分け、所要時間の目安を提案します。</p><span class="integration-note"><i></i>課題の詳細画面から利用予定</span></section>`;
+  return `<section class="todo-placeholder"><div class="aside-heading"><h2>${icon('sparkles')}タスク分解</h2><span class="outline-tag">AI</span></div><p>課題を「資料収集」「下書き」「見直し」などの<br>作業に分け、所要時間の目安を提案します。</p><span class="integration-note"><i></i>課題の詳細画面の「AIで分解」から利用できます</span></section>`;
 }
 
 // ---------- 時間割画面の右カラム ----------
@@ -218,11 +243,18 @@ export function todoSettingsPanel() {
 
 export function todoDialog() {
   return `<dialog id="task-dialog" class="course-dialog" aria-labelledby="task-dialog-title"><form id="task-form"><div class="dialog-heading"><div><span class="eyebrow">ONE THING AT A TIME</span><h2 id="task-dialog-title">課題を追加</h2></div><button type="button" class="icon-button" data-action="close-task-dialog" aria-label="閉じる">${icon('close')}</button></div><p class="dialog-description">授業の課題や、自分のTodoを登録しましょう。</p>
+    <div id="task-ai-review" class="task-ai-review" role="status" hidden><strong id="task-ai-summary"></strong><ul id="task-ai-uncertain"></ul><details><summary>読み取った文章</summary><p id="task-ai-source"></p></details></div>
     <label class="field">課題名 <span class="required-label">必須</span><input name="title" placeholder="例：ネットワーク演習 レポート第3回" maxlength="80" required></label>
     <label class="field">関連する授業<select name="courseId"></select><small class="field-hint" id="task-course-hint"></small></label>
     <div class="form-row"><label class="field">締切日<input type="date" name="dueDate"></label><label class="field">締切時刻<input type="time" name="dueTime"></label></div>
     <fieldset class="priority-fieldset"><legend>優先度</legend><div class="weekday-options">${taskPriorities.map((priority) => `<label><input type="radio" name="priority" value="${priority}" ${priority === 'normal' ? 'checked' : ''}><span>${priorityLabels[priority]}</span></label>`).join('')}</div></fieldset>
     <label class="field">メモ<textarea name="notes" maxlength="2000" rows="3" placeholder="提出方法、範囲、参考資料など"></textarea></label>
+    <fieldset class="subtask-fieldset"><legend>サブタスク<span id="subtask-total" class="subtask-total"></span></legend>
+      <ul id="subtask-list" class="subtask-list"></ul>
+      <p id="subtask-status" class="subtask-status" role="status"></p>
+      <div class="subtask-actions"><button type="button" class="button secondary" data-action="add-subtask">${icon('plus')}追加</button><button type="button" class="button ai-button" data-action="decompose-task" id="decompose-task">${icon('sparkles')}AIで分解</button></div>
+      <small class="field-hint">「AIで分解」は課題名・メモ・締切をDeepSeekに送り、作業と目安時間を提案します。保存するまで課題には反映されません。</small>
+    </fieldset>
     <label class="task-completed-field" id="task-completed-field"><input type="checkbox" name="completed"> 完了済みにする</label>
     <div class="form-info">${icon('info')}締切時刻を空欄にすると、その日の終わりまでが締切になります。</div>
     <p id="task-error" class="form-error" role="alert" hidden></p>
@@ -252,7 +284,136 @@ function fillCourseSelect(select, task) {
   hint.textContent = selected && !byId.has(selected) ? '関連していた授業は時間割から削除されています。必要なら授業を選び直してください。' : courses.length ? '' : '時間割に授業を登録すると、ここから選べます。';
 }
 
-export function openTask(taskId, preset = {}) {
+// ---------- サブタスク（ダイアログ内で編集し、課題と一緒に保存） ----------
+
+function subtaskRow(item) {
+  return `<li class="subtask-row ${item.done ? 'done' : ''}" ${item.id ? `data-subtask-id="${html(item.id)}"` : ''}>
+    <label class="subtask-check"><input type="checkbox" class="subtask-done" ${item.done ? 'checked' : ''} aria-label="完了"><span>${icon('check')}</span></label>
+    <input class="subtask-title" value="${html(item.title)}" maxlength="80" placeholder="作業名" aria-label="サブタスク名">
+    <label class="subtask-minutes"><input type="number" class="subtask-minutes-input" value="${item.minutes ?? ''}" min="1" max="${MAX_SUBTASK_MINUTES}" step="1" inputmode="numeric" aria-label="目安時間（分）"><span>分</span></label>
+    <button type="button" class="icon-button subtask-remove" data-action="remove-subtask" aria-label="このサブタスクを削除">${icon('close')}</button>
+  </li>`;
+}
+
+/** 画面のサブタスク行を読み取ります。strict のときは保存できない入力をエラーにします。 */
+function readSubtasks({ strict = false } = {}) {
+  const items = [];
+  for (const row of document.querySelectorAll('#subtask-list .subtask-row')) {
+    const title = row.querySelector('.subtask-title').value.trim();
+    const rawMinutes = row.querySelector('.subtask-minutes-input').value.trim();
+    if (!title && !rawMinutes) continue;
+    if (!title) {
+      if (strict) throw new TaskError('サブタスク名を入力するか、空の行を削除してください。');
+      continue;
+    }
+    const minutes = rawMinutes === '' ? null : Number(rawMinutes);
+    if (strict && minutes !== null && (!Number.isInteger(minutes) || minutes < 1 || minutes > MAX_SUBTASK_MINUTES)) {
+      throw new TaskError(`「${title}」の目安時間は1〜${MAX_SUBTASK_MINUTES}分の整数で入力してください。`);
+    }
+    items.push({ ...(row.dataset.subtaskId ? { id: row.dataset.subtaskId } : {}), title, minutes: Number.isInteger(minutes) ? minutes : null, done: row.querySelector('.subtask-done').checked });
+  }
+  return items;
+}
+
+function updateSubtaskSummary() {
+  const rows = [...document.querySelectorAll('#subtask-list .subtask-row')];
+  const items = readSubtasks();
+  const summary = subtaskSummary({ subtasks: items });
+  for (const row of rows) row.classList.toggle('done', row.querySelector('.subtask-done').checked);
+  document.querySelector('#subtask-total').textContent = summary.total ? `${summary.done ? `${summary.done}/${summary.total} 完了` : `${summary.total}件`}${summary.minutes ? ` · 合計 約${formatMinutes(summary.minutes)}` : ''}${summary.remainingMinutes && summary.done ? ` · 残り 約${formatMinutes(summary.remainingMinutes)}` : ''}` : '';
+  const full = rows.length >= MAX_SUBTASKS;
+  document.querySelector('[data-action="add-subtask"]').disabled = full;
+}
+
+function renderSubtasks(items) {
+  const list = document.querySelector('#subtask-list');
+  list.innerHTML = items.map(subtaskRow).join('');
+  list.hidden = !items.length;
+  updateSubtaskSummary();
+}
+
+function setDecomposeBusy(busy) {
+  const button = document.querySelector('#decompose-task');
+  button.disabled = busy;
+  button.innerHTML = busy ? '分解中…' : `${icon('sparkles')}AIで分解`;
+  document.querySelector('.subtask-fieldset').setAttribute('aria-busy', String(busy));
+}
+
+async function decomposeInDialog() {
+  const form = document.querySelector('#task-form');
+  const title = form.elements.title.value.trim();
+  const status = document.querySelector('#subtask-status');
+  if (!title) {
+    setTaskError('先に課題名を入力してください。課題名をもとに作業を分けます。');
+    form.elements.title.focus();
+    return;
+  }
+  const existing = readSubtasks();
+  if (existing.length >= MAX_SUBTASKS) { setTaskError(`サブタスクは${MAX_SUBTASKS}件まで登録できます。`); return; }
+  const run = ++decomposeRun;
+  setTaskError('');
+  status.textContent = 'DeepSeekが作業を分けています…';
+  setDecomposeBusy(true);
+  try {
+    const courseName = courseIndex().byId.get(form.elements.courseId.value)?.name || '';
+    const result = await api.decomposeTask(buildDecomposeInput({ title, courseName, notes: form.elements.notes.value, dueDate: form.elements.dueDate.value, dueTime: form.elements.dueTime.value }, existing));
+    if (run !== decomposeRun) return; // ダイアログを閉じた・開き直した場合は結果を使いません。
+    // 待っている間に編集された行も含めて、最新の一覧に追加します。
+    const current = readSubtasks();
+    const added = normalizeSubtasks(result, current);
+    renderSubtasks([...current, ...added]);
+    status.textContent = `${added.length}件のサブタスクを追加しました（合計 約${formatMinutes(added.reduce((sum, item) => sum + (item.minutes ?? 0), 0))}）。内容を確認して「保存する」を押してください。`;
+  } catch (error) {
+    if (run !== decomposeRun) return;
+    status.textContent = '';
+    setTaskError(error.message);
+  } finally {
+    if (run === decomposeRun) setDecomposeBusy(false);
+  }
+}
+
+// ---------- AI読み取り結果の確認表示 ----------
+
+const reviewTargets = { title: '[name="title"]', courseId: '[name="courseId"]', dueDate: '[name="dueDate"]', dueTime: '[name="dueTime"]', priority: '.priority-fieldset', notes: '[name="notes"]' };
+
+function clearCheckMark(field) {
+  field.classList.remove('needs-check');
+  field.querySelector('.check-badge')?.remove();
+}
+
+function showReview(review) {
+  const box = document.querySelector('#task-ai-review');
+  document.querySelectorAll('#task-form .needs-check').forEach(clearCheckMark);
+  box.hidden = !review;
+  if (!review) return;
+  const list = document.querySelector('#task-ai-uncertain');
+  list.innerHTML = '';
+  if (review.failed) {
+    document.querySelector('#task-ai-summary').textContent = 'AIで読み取れなかったため、文章を課題名に入れています。内容を確認・修正してから保存してください。';
+  } else {
+    document.querySelector('#task-ai-summary').textContent = review.uncertain.length
+      ? `AIが読み取った内容です。次の${review.uncertain.length}項目は文章からはっきり決められませんでした。確認してから保存してください。`
+      : 'AIが読み取った内容です。はっきりしない項目はありませんでしたが、保存前に確認してください。';
+    for (const item of review.uncertain) {
+      const li = document.createElement('li');
+      const label = document.createElement('b');
+      label.textContent = item.label;
+      li.append(label, `：${item.reason}`);
+      list.append(li);
+      const target = document.querySelector(`#task-form ${reviewTargets[item.field]}`);
+      const field = target?.closest('.field, fieldset') ?? target;
+      if (!field || field.classList.contains('needs-check')) continue;
+      field.classList.add('needs-check');
+      // 入力欄の上（項目名の横）に「要確認」を表示します。fieldset は legend 側に CSS で表示します。
+      if (!field.matches('fieldset')) target.insertAdjacentHTML('beforebegin', '<span class="check-badge">要確認</span>');
+    }
+  }
+  list.hidden = !list.children.length;
+  document.querySelector('#task-ai-source').textContent = review.source;
+}
+
+/** review: { uncertain: [{ field, label, reason }], source, failed? } — AI読み取り結果から開くときだけ渡します。 */
+export function openTask(taskId, preset = {}, review = null) {
   const issue = taskStore.getStatus().issue;
   if (issue) { ctx.notify(issue.message); return; }
   const task = taskId ? taskStore.getTasks().find((item) => item.id === taskId) : null;
@@ -261,10 +422,14 @@ export function openTask(taskId, preset = {}) {
   form.reset();
   editingTask = task ? { ...task } : null;
   externalChange = false;
+  openedFromExtraction = Boolean(review);
+  decomposeRun += 1;
+  setDecomposeBusy(false);
+  document.querySelector('#subtask-status').textContent = '';
   setTaskError('');
   document.querySelector('#task-delete-confirm').hidden = true;
   document.querySelector('#task-actions').hidden = false;
-  document.querySelector('#task-dialog-title').textContent = task ? '課題の詳細・編集' : '課題を追加';
+  document.querySelector('#task-dialog-title').textContent = task ? '課題の詳細・編集' : review ? '読み取った課題を確認' : '課題を追加';
   document.querySelector('#delete-task').hidden = !task;
   document.querySelector('#task-completed-field').hidden = !task;
   const values = task || { priority: 'normal', ...preset };
@@ -272,8 +437,12 @@ export function openTask(taskId, preset = {}) {
   for (const name of ['title', 'dueDate', 'dueTime', 'notes']) form.elements[name].value = values[name] || '';
   form.elements.priority.value = values.priority || 'normal';
   form.elements.completed.checked = Boolean(task?.completed);
+  renderSubtasks(values.subtasks ?? []);
+  showReview(review);
   document.querySelector('#task-dialog').showModal();
-  form.elements.title.focus();
+  // 確認が必要な項目があれば、最初の項目から確認できるようにします。
+  const first = form.querySelector('.needs-check');
+  (first?.matches('fieldset') ? first.querySelector('input:checked, input') : first?.querySelector('input, select, textarea') ?? form.elements.title).focus();
 }
 
 function readTaskForm(form) {
@@ -289,6 +458,7 @@ function readTaskForm(form) {
     dueTime: data.get('dueTime') || '',
     priority: data.get('priority') || 'normal',
     notes: data.get('notes') || '',
+    subtasks: readSubtasks({ strict: true }),
     completed: editingTask ? data.get('completed') === 'on' : false,
   };
 }
@@ -348,6 +518,26 @@ export function handleTodoClick(button) {
   }
   switch (action) {
     case 'add-task': openTask(null); return true;
+    case 'add-subtask': {
+      const list = document.querySelector('#subtask-list');
+      if (list.children.length >= MAX_SUBTASKS) return true;
+      // 入力途中の行を消さないよう、再描画せずに1行追加します。
+      list.insertAdjacentHTML('beforeend', subtaskRow({ title: '', minutes: null, done: false }));
+      list.hidden = false;
+      updateSubtaskSummary();
+      list.lastElementChild.querySelector('.subtask-title').focus();
+      return true;
+    }
+    case 'remove-subtask': {
+      const row = button.closest('.subtask-row');
+      const next = row.nextElementSibling ?? row.previousElementSibling;
+      row.remove();
+      document.querySelector('#subtask-list').hidden = !document.querySelector('#subtask-list .subtask-row');
+      updateSubtaskSummary();
+      (next?.querySelector('.subtask-title') ?? document.querySelector('[data-action="add-subtask"]')).focus();
+      return true;
+    }
+    case 'decompose-task': decomposeInDialog(); return true;
     case 'close-task-dialog': document.querySelector('#task-dialog').close(); return true;
     case 'request-task-delete':
       document.querySelector('#task-delete-confirm').hidden = false;
@@ -402,6 +592,13 @@ export async function handleTodoChange(event) {
     return true;
   }
   if (target.id === 'import-task-file') { await importTasks(target); return true; }
+  if (target.closest('#task-form')) {
+    // 利用者が確認・修正した項目は、確認マークを外します。
+    const field = target.closest('.needs-check');
+    if (field) clearCheckMark(field);
+    if (target.closest('#subtask-list')) updateSubtaskSummary();
+    return true;
+  }
   return false;
 }
 
@@ -413,6 +610,8 @@ export async function handleTodoSubmit(event) {
       const input = readTaskForm(form);
       if (editingTask) taskStore.update(editingTask.id, input, editingTask);
       else taskStore.create(input);
+      // 読み取りから登録できたら、元の文章は下書きとして残しません。
+      if (openedFromExtraction) document.querySelector('#extract-text')?.form?.reset();
       finishTaskChange(editingTask ? '課題を更新しました。' : '課題を登録しました。');
     } catch (error) { handleTaskError(error); }
     return true;
@@ -433,19 +632,51 @@ export async function handleTodoSubmit(event) {
   }
   if (form.id === 'extract-task-form') {
     event.preventDefault();
-    const text = new FormData(form).get('text').trim();
-    if (!text) { ctx.notify('課題の内容を文章で入力してください。'); return true; }
-    try {
-      // 将来：抽出結果をダイアログに入れ、利用者が確認してから保存します。
-      const result = await api.extractTask({ text, courses: ctx.getCourses().map(({ id, name }) => ({ id, name })), today: localDate(new Date()) });
-      openTask(null, result);
-    } catch (error) {
-      ctx.notify(`${error.message} 文章の内容で入力画面を開きます。`);
-      openTask(null, { title: text.slice(0, 80) });
-    }
+    await extractFromText(new FormData(form).get('text').trim());
     return true;
   }
   return false;
+}
+
+function setExtracting(active) {
+  extracting = active;
+  const button = document.querySelector('#extract-submit');
+  if (!button) return;
+  button.disabled = active || Boolean(taskStore.getStatus().issue);
+  button.innerHTML = active ? '読み取り中…' : `課題を読み取る ${icon('arrow')}`;
+  document.querySelector('#extract-text').readOnly = active;
+  button.closest('.task-ai-card')?.setAttribute('aria-busy', String(active));
+}
+
+/** 文章を DeepSeek で読み取り、確認用のダイアログに入れます。保存は利用者が確認してから行います。 */
+async function extractFromText(text) {
+  if (extracting) return;
+  if (!text) { ctx.notify('課題の内容を文章で入力してください。'); return; }
+  const issue = taskStore.getStatus().issue;
+  if (issue) { ctx.notify(issue.message); return; }
+  const groups = courseGroups(ctx.getCourses());
+  // 同じ科目の複数コマは、課題ダイアログの選択肢と同じく最初のコマのIDで渡します。
+  const input = buildExtractInput(text, groups.map((group) => ({ id: group.ids[0], name: group.name, slots: group.times })));
+  let preset;
+  let review;
+  setExtracting(true);
+  try {
+    const { values, uncertain } = normalizeExtraction(await api.extractTask(input), { text: input.text, courseIds: groups.map((group) => group.ids[0]), today: input.today });
+    preset = values;
+    review = { uncertain, source: input.text };
+  } catch (error) {
+    ctx.notify(`${error.message} 文章の内容で入力画面を開きます。`);
+    preset = { title: input.text.slice(0, 80) };
+    review = { failed: true, uncertain: [], source: input.text };
+  } finally {
+    setExtracting(false);
+  }
+  // 待っている間に別のダイアログが開かれた場合は、その操作を優先します（文章は入力欄に残ります）。
+  if (document.querySelector('dialog[open]')) {
+    ctx.notify('読み取りが終わりましたが、別の画面が開いているため表示できません。閉じてからもう一度お試しください。');
+    return;
+  }
+  openTask(null, preset, review);
 }
 
 export function isTaskDialogOpen() {
@@ -466,6 +697,9 @@ export function handleTodoDialogClose(event) {
   }
   if (event.target.id !== 'task-dialog') return false;
   editingTask = null;
+  openedFromExtraction = false;
+  decomposeRun += 1; // 分解の途中で閉じた場合、その結果は使いません。
+  setDecomposeBusy(false);
   if (externalChange) {
     externalChange = false;
     taskStore.reload();

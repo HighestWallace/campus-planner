@@ -2,17 +2,20 @@ import { isClockTime } from './local-time.js';
 
 // 課題・Todoのデータ層（メンバーB）。授業データ（campus-planner.courses.v1）には書き込みません。
 export const TASK_STORAGE_KEY = 'campus-planner.tasks.v1';
-export const TASK_SCHEMA_VERSION = 1;
+// v2 でサブタスク（subtasks）を追加しました。v1 のデータは subtasks: [] として読み込みます。
+export const TASK_SCHEMA_VERSION = 2;
 export const MAX_TASKS = 500;
+export const MAX_SUBTASKS = 20;
+export const MAX_SUBTASK_MINUTES = 1440;
 export const taskPriorities = ['high', 'normal', 'low'];
 export const priorityLabels = { high: '高', normal: '中', low: '低' };
 export const SOON_DAYS = 3;
 
 // 書き出し可能な最大データ量から導いた、読み込みファイルの上限。
-// 文字列項目（課題名80・授業名60・メモ2000字）は JSON で1文字最大6バイト（\uXXXX）になり得るため、
-// 1件あたり「文字数×6＋ID・日時・キー名・インデント用の余裕」で見積もります。
-const MAX_TEXT_CHARS_PER_TASK = 80 + 60 + 2000;
-const MAX_BYTES_PER_TASK = MAX_TEXT_CHARS_PER_TASK * 6 + 1024;
+// 文字列項目（課題名80・授業名60・メモ2000字・サブタスク名80字×20件）は JSON で1文字最大6バイト（\uXXXX）になり得るため、
+// 1件あたり「文字数×6＋ID・日時・キー名・インデント用の余裕（サブタスク1件ごとにも加算）」で見積もります。
+const MAX_TEXT_CHARS_PER_TASK = 80 + 60 + 2000 + 80 * MAX_SUBTASKS;
+const MAX_BYTES_PER_TASK = MAX_TEXT_CHARS_PER_TASK * 6 + 1024 + 256 * MAX_SUBTASKS;
 export const MAX_TASK_BACKUP_BYTES = MAX_TASKS * MAX_BYTES_PER_TASK + 1024;
 
 export function assertTaskBackupSize(bytes) {
@@ -51,11 +54,45 @@ function timestamp(value, label) {
   return value;
 }
 
+const idPattern = /^[a-zA-Z0-9_-]{1,100}$/;
+
+/** サブタスク：{ id, title（80字以内）, minutes（1〜1440分の整数、未設定はnull）, done } */
+export function validateSubtask(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new TaskError('サブタスクの形式が正しくありません。');
+  if (typeof input.id !== 'string' || !idPattern.test(input.id)) throw new TaskError('サブタスクIDの形式が正しくありません。');
+  const minutes = input.minutes == null ? null : input.minutes;
+  if (minutes !== null && (!Number.isInteger(minutes) || minutes < 1 || minutes > MAX_SUBTASK_MINUTES)) {
+    throw new TaskError(`サブタスクの目安時間は1〜${MAX_SUBTASK_MINUTES}分の整数で入力してください。`);
+  }
+  if (input.done != null && typeof input.done !== 'boolean') throw new TaskError('サブタスクの完了状態の形式が正しくありません。');
+  return { id: input.id, title: text(input.title, 'サブタスク名', 80, true), minutes, done: Boolean(input.done) };
+}
+
+function validateSubtasks(input) {
+  if (input == null) return [];
+  if (!Array.isArray(input) || input.length > MAX_SUBTASKS) throw new TaskError(`サブタスクは${MAX_SUBTASKS}件まで登録できます。`);
+  const subtasks = input.map(validateSubtask);
+  if (new Set(subtasks.map((item) => item.id)).size !== subtasks.length) throw new TaskError('サブタスクIDが重複しています。');
+  return subtasks;
+}
+
+/** サブタスクの件数・完了数・目安時間の合計（分）。 */
+export function subtaskSummary(task) {
+  const subtasks = task.subtasks ?? [];
+  const sum = (items) => items.reduce((total, item) => total + (item.minutes ?? 0), 0);
+  return {
+    total: subtasks.length,
+    done: subtasks.filter((item) => item.done).length,
+    minutes: sum(subtasks),
+    remainingMinutes: sum(subtasks.filter((item) => !item.done)),
+  };
+}
+
 export function validateTask(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new TaskError('課題データの形式が正しくありません。');
-  if (typeof input.id !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(input.id)) throw new TaskError('課題IDの形式が正しくありません。');
+  if (typeof input.id !== 'string' || !idPattern.test(input.id)) throw new TaskError('課題IDの形式が正しくありません。');
   const courseId = input.courseId == null ? '' : input.courseId;
-  if (typeof courseId !== 'string' || (courseId && !/^[a-zA-Z0-9_-]{1,100}$/.test(courseId))) throw new TaskError('関連する授業の形式が正しくありません。');
+  if (typeof courseId !== 'string' || (courseId && !idPattern.test(courseId))) throw new TaskError('関連する授業の形式が正しくありません。');
   const dueDate = input.dueDate == null ? '' : input.dueDate;
   if (typeof dueDate !== 'string' || (dueDate && !validDate(dueDate))) throw new TaskError('締切日の形式が正しくありません。');
   const dueTime = input.dueTime == null ? '' : input.dueTime;
@@ -75,6 +112,7 @@ export function validateTask(input) {
     dueTime,
     priority,
     notes: text(input.notes, 'メモ', 2000),
+    subtasks: validateSubtasks(input.subtasks),
     completed,
     completedAt: completed ? timestamp(input.completedAt, '完了日時') : null,
     createdAt: timestamp(input.createdAt, '作成日時'),
@@ -95,7 +133,7 @@ function validateTasks(input) {
 export function parseTaskBackup(serialized) {
   let data;
   try { data = JSON.parse(serialized); } catch { throw new TaskError('JSONファイルを読み込めません。ファイルの内容を確認してください。'); }
-  if (!data || data.schemaVersion !== TASK_SCHEMA_VERSION || data.kind !== 'tasks') throw new TaskError('課題・Todoのバックアップファイルではないか、対応していないバージョンです。');
+  if (!data || ![1, TASK_SCHEMA_VERSION].includes(data.schemaVersion) || data.kind !== 'tasks') throw new TaskError('課題・Todoのバックアップファイルではないか、対応していないバージョンです。');
   const tasks = validateTasks(data.tasks);
   if (data.updatedAt != null && (typeof data.updatedAt !== 'string' || !Number.isFinite(Date.parse(data.updatedAt)))) throw new TaskError('保存日時の形式が正しくありません。');
   return { schemaVersion: TASK_SCHEMA_VERSION, kind: 'tasks', tasks, updatedAt: data.updatedAt || null };
@@ -214,6 +252,11 @@ export function createTaskStore(storage, { makeId = () => crypto.randomUUID(), n
     return task;
   }
 
+  // 画面で追加したID未設定のサブタスクには、保存時にIDを付けます。
+  const withSubtaskIds = (input) => (Array.isArray(input.subtasks)
+    ? { ...input, subtasks: input.subtasks.map((item) => (item && typeof item === 'object' && !Array.isArray(item) && item.id == null ? { ...item, id: makeId() } : item)) }
+    : input);
+
   reload();
   return {
     getTasks: () => tasks.map((task) => ({ ...task })),
@@ -221,7 +264,7 @@ export function createTaskStore(storage, { makeId = () => crypto.randomUUID(), n
     reload,
     create(input) {
       const completed = Boolean(input.completed);
-      const task = validateTask({ ...input, id: makeId(), createdAt: now(), completed, completedAt: completed ? now() : null });
+      const task = validateTask({ ...withSubtaskIds(input), id: makeId(), createdAt: now(), completed, completedAt: completed ? now() : null });
       persist([...tasks, task]);
       return { ...task };
     },
@@ -229,7 +272,7 @@ export function createTaskStore(storage, { makeId = () => crypto.randomUUID(), n
       const current = assertOriginal(id, original);
       const completed = input.completed == null ? current.completed : Boolean(input.completed);
       const completedAt = completed ? (current.completed ? current.completedAt : now()) : null;
-      const task = validateTask({ ...input, id, createdAt: current.createdAt, completed, completedAt });
+      const task = validateTask({ ...withSubtaskIds(input), id, createdAt: current.createdAt, completed, completedAt });
       persist(tasks.map((item) => item.id === id ? task : item));
       return { ...task };
     },

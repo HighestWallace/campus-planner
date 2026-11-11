@@ -1,6 +1,6 @@
 # 协作预留与课程数据约定
 
-当前已完成メンバーA的非AI课程管理与メンバーB的非AI课题・Todo管理，并已整合在同一页面。学习计划已接入前端 DeepSeek 调用；Todo 的 AI 功能保持预留。
+当前已完成メンバーA的课程管理与学习计划、メンバーB的课题・Todo管理，并已整合在同一页面。学习计划和 Todo 的 AI 功能（自然语言添加课题、任务拆分）都已接入前端 DeepSeek 调用。
 
 ## 获取课程
 
@@ -59,13 +59,20 @@ window.addEventListener('campus-planner:courses-changed', (event) => {
   dueTime: '17:00',             // 可选，HH:MM；需同时有dueDate；为空时视为当天23:59截止
   priority: 'normal',           // high/normal/low
   notes: '',                    // 可选，最多2000字符
+  subtasks: [                   // 子任务，最多20件；随课题一起保存、备份和删除
+    { id: 'UUID', title: '資料を集める', minutes: 45, done: false }, // minutes：1〜1440的整数或null
+  ],
   completed: false,
   completedAt: null,            // 完成时的ISO时间，未完成为null
   createdAt: 'ISO 8601'
 }
 ```
 
-课题只使用 `campus-planner.tasks.v1`：`{ schemaVersion: 1, kind: 'tasks', tasks: [], updatedAt }`，上限500件。读取请使用 `src/services/tasks.js` 的 `taskStore.getTasks()`（返回独立快照），不要直接改写存储。
+课题只使用 `campus-planner.tasks.v1`：`{ schemaVersion: 2, kind: 'tasks', tasks: [], updatedAt }`，上限500件。读取请使用 `src/services/tasks.js` 的 `taskStore.getTasks()`（返回独立快照），不要直接改写存储。
+
+- v2 新增 `subtasks`。v1 的保存数据和备份仍可读取（视为 `subtasks: []`），下次保存时写成 v2。旧版页面读到 v2 数据会按“数据异常”处理、不会覆盖，刷新页面即可加载新版。
+- 子任务放在课题内部而不是单独的 key，这样删除课题、备份和恢复时不会出现孤立的子任务，多标签页冲突检查也只需一处。
+- 学习计划如需参考子任务，可用 `subtaskSummary(task)`（`task-store.js`）取得 `{ total, done, minutes, remainingMinutes }`。目前学习计划的预计耗时仍默认 60 分钟，没有使用子任务的合计。
 
 ## 存储隔离
 
@@ -84,7 +91,8 @@ window.addEventListener('campus-planner:courses-changed', (event) => {
 `src/services/api.js` 的 `requestDeepSeekJSON(instructions, input)` 从浏览器调用 DeepSeek Chat Completions，统一处理鉴权、超时、HTTP 错误和 JSON 解析。业务函数负责验证各自的返回结构。在本地回环地址运行时，每次请求都会自动读取项目根目录的 `deepseek.local.json`，密钥只在请求时保留在内存中。静态服务器会提供该文件，启动时必须绑定 `127.0.0.1`，不要把含该文件的目录部署到线上。请求固定使用 `deepseek-flash`（V4.1 Flash），45 秒超时。
 
 - `generateStudyPlan(input)` 已接入。返回 `{ tasks: [{ task, title }], dayOrder: [], blockedTimes: [{ day, startTime, endTime }] }`，其中 `task` 是本次请求里的课题编号，从 1 开始。星期编号从 0（周一）到 6（周日），时刻使用 HH:MM。浏览器在排程和保存时避开 blockedTimes。
-- `extractTask(input)` 为 B 保留。课题页传入 `{ text, courses: [{ id, name }], today: 'YYYY-MM-DD' }`，期望返回可填入课题对话框的字段，用户确认后保存。
-- `decomposeTask(input)` 为 B 保留，子任务格式待定。
+- `extractTask(input)` 已接入（B）。输入由 `src/services/task-ai.js` 的 `buildExtractInput` 生成：`{ text, today, calendar: [{ date, weekday }]（今天起21天）, courses: [{ id, name, slots: [{ day, startTime, endTime }] }] }`。同科目多时段合并为一项，`id` 用第一个时段。返回 `{ title, courseId, dueDate, dueTime, priority, notes, uncertain: [{ field, reason }] }`，由 `normalizeExtraction` 校验：不在课表里的 courseId、格式错误的日期／时刻会被丢弃并标为需确认；早于今天的截止日、只有时刻没有日期也会标出。结果只填入课题对话框，用户确认后才保存；请求失败时以原文作为标题打开对话框。
+- `decomposeTask(input)` 已接入（B）。输入由 `buildDecomposeInput` 生成：`{ title, courseName, dueDate, dueTime, notes, today, existing: ['已有子任务名'] }`。返回 `{ subtasks: [{ title, minutes }] }`，由 `normalizeSubtasks` 去重、去空、限制件数（一次最多10件，合计不超过20件）并把 minutes 取整到 1〜1440。结果追加到对话框中的子任务列表，用户保存课题时才写入。
+- B 的两个请求都使用 `reasoningEffort: 'low'`。发送内容：文章原文、课程名和上课时间；或课题名、课程名、截止、备注和已有子任务名。
 
 学习计划按周一日期保存在 `campus-planner.study-plan.v1.YYYY-MM-DD`，与课表和 Todo 的存储独立。
