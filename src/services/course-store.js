@@ -1,8 +1,15 @@
-import { periods, weekdays, courseColors, courseCategories } from '../data/timetable.js';
+import { weekdays, courseColors, courseCategories } from '../data/timetable.js';
+import { clockMinutes, formatTimeRange, isTimeRange, timesOverlap } from './local-time.js';
 
 // メンバーBの課題・Todo用ストレージとは分離します。
 export const COURSE_STORAGE_KEY = 'campus-planner.courses.v1';
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
+
+// バージョン1の保存データとバックアップを読み込むための対応表。
+const legacyPeriods = [
+  ['09:00', '10:30'], ['10:40', '12:10'], ['13:00', '14:30'],
+  ['14:40', '16:10'], ['16:20', '17:50'],
+];
 
 export class CourseError extends Error {
   constructor(message, code = 'validation') {
@@ -25,14 +32,15 @@ export function validateCourse(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new CourseError('授業データの形式が正しくありません。');
   if (typeof input.id !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(input.id)) throw new CourseError('授業IDの形式が正しくありません。');
   if (!Number.isInteger(input.day) || input.day < 0 || input.day >= weekdays.length) throw new CourseError('曜日を選択してください。');
-  if (!Number.isInteger(input.period) || input.period < 0 || input.period >= periods.length) throw new CourseError('時限を選択してください。');
+  if (!isTimeRange(input)) throw new CourseError('開始・終了時刻を分単位で入力し、終了を開始より後にしてください。');
   if (!courseColors.includes(input.color)) throw new CourseError('表示カラーを選択してください。');
   if (!courseCategories.includes(input.category)) throw new CourseError('科目区分を選択してください。');
   return {
     id: input.id,
     name: text(input.name, '授業名', 60, true),
     day: input.day,
-    period: input.period,
+    startTime: input.startTime,
+    endTime: input.endTime,
     room: text(input.room, '教室', 40),
     teacher: text(input.teacher, '担当教員', 40),
     color: input.color,
@@ -43,24 +51,24 @@ export function validateCourse(input) {
 }
 
 export function findConflict(courses, candidate) {
-  return courses.find((course) => course.id !== candidate.id && course.day === candidate.day && course.period === candidate.period);
+  if (!isTimeRange(candidate)) return undefined;
+  return courses.find((course) => course.id !== candidate.id && course.day === candidate.day && timesOverlap(course, candidate));
 }
 
 export function conflictMessage(course) {
-  return `${weekdays[course.day]}曜日・${course.period + 1}限には「${course.name}」が登録されています。別の曜日・時限を選択してください。`;
+  return `${weekdays[course.day]}曜日の「${course.name}」（${formatTimeRange(course)}）と重なっています。`;
 }
 
 function validateCourses(input) {
-  if (!Array.isArray(input) || input.length > weekdays.length * periods.length) throw new CourseError('時間割の授業数が正しくありません。');
+  if (!Array.isArray(input)) throw new CourseError('時間割の授業データの形式が正しくありません。');
   const courses = input.map(validateCourse);
   const ids = new Set();
-  const slots = new Set();
-  for (const course of courses) {
+  const sorted = [...courses].sort((a, b) => a.day - b.day || a.startTime.localeCompare(b.startTime));
+  for (const [index, course] of sorted.entries()) {
     if (ids.has(course.id)) throw new CourseError('授業IDが重複しています。');
-    const slot = `${course.day}:${course.period}`;
-    if (slots.has(slot)) throw new CourseError('同じ曜日・時限に複数の授業が含まれています。');
+    const previous = sorted[index - 1];
+    if (previous?.day === course.day && timesOverlap(previous, course)) throw new CourseError('開始・終了時刻が重なる授業が含まれています。');
     ids.add(course.id);
-    slots.add(slot);
   }
   return courses;
 }
@@ -68,19 +76,21 @@ function validateCourses(input) {
 export function parseBackup(serialized) {
   let data;
   try { data = JSON.parse(serialized); } catch { throw new CourseError('JSONファイルを読み込めません。ファイルの内容を確認してください。'); }
-  if (!data || data.schemaVersion !== SCHEMA_VERSION) throw new CourseError('この時間割データのバージョンには対応していません。');
-  const courses = validateCourses(data.courses);
+  if (!data || ![1, SCHEMA_VERSION].includes(data.schemaVersion)) throw new CourseError('この時間割データのバージョンには対応していません。');
+  const input = data.schemaVersion === 1 && Array.isArray(data.courses) ? data.courses.map((course) => {
+    const range = Number.isInteger(course?.period) ? legacyPeriods[course.period] : undefined;
+    if (!range) throw new CourseError('旧形式の授業時刻を読み込めません。');
+    const [startTime, endTime] = range;
+    return { ...course, startTime, endTime };
+  }) : data.courses;
+  const courses = validateCourses(input);
   if (data.updatedAt != null && (typeof data.updatedAt !== 'string' || !Number.isFinite(Date.parse(data.updatedAt)))) throw new CourseError('保存日時の形式が正しくありません。');
   return { schemaVersion: SCHEMA_VERSION, courses, updatedAt: data.updatedAt || null };
 }
 
 export function getTimetableStats(courses) {
-  const minutes = courses.reduce((sum, course) => {
-    const period = periods[course.period];
-    const toMinutes = (value) => { const [hours, minutes] = value.split(':').map(Number); return hours * 60 + minutes; };
-    return sum + toMinutes(period.end) - toMinutes(period.start);
-  }, 0);
-  return { count: courses.length, hours: minutes / 60, freeSlots: weekdays.length * periods.length - courses.length };
+  const minutes = courses.reduce((sum, course) => sum + clockMinutes(course.endTime) - clockMinutes(course.startTime), 0);
+  return { count: courses.length, minutes };
 }
 
 export function createCourseStore(storage, { makeId = () => crypto.randomUUID(), now = () => new Date().toISOString() } = {}) {

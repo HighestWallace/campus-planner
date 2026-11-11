@@ -98,7 +98,7 @@ test('delete persists and never touches the course key', () => {
 test('deleting a course keeps linked tasks and their course name', () => {
   const storage = memoryStorage();
   const courses = createCourseStore(storage, { makeId: () => 'c1', now: () => timestamp });
-  const course = courses.create({ name: 'ネットワーク演習', day: 0, period: 1, color: 'sage', category: '専門科目' });
+  const course = courses.create({ name: 'ネットワーク演習', day: 0, startTime: '10:40', endTime: '12:10', color: 'sage', category: '専門科目' });
   const tasks = makeStore(storage);
   tasks.create(input({ courseId: course.id }));
   courses.remove(course.id, course);

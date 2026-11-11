@@ -1,3 +1,5 @@
+import { isClockTime } from './local-time.js';
+
 // 課題・Todoのデータ層（メンバーB）。授業データ（campus-planner.courses.v1）には書き込みません。
 export const TASK_STORAGE_KEY = 'campus-planner.tasks.v1';
 export const TASK_SCHEMA_VERSION = 1;
@@ -57,7 +59,7 @@ export function validateTask(input) {
   const dueDate = input.dueDate == null ? '' : input.dueDate;
   if (typeof dueDate !== 'string' || (dueDate && !validDate(dueDate))) throw new TaskError('締切日の形式が正しくありません。');
   const dueTime = input.dueTime == null ? '' : input.dueTime;
-  if (typeof dueTime !== 'string' || (dueTime && !/^([01]\d|2[0-3]):[0-5]\d$/.test(dueTime))) throw new TaskError('締切時刻の形式が正しくありません。');
+  if (typeof dueTime !== 'string' || (dueTime && !isClockTime(dueTime))) throw new TaskError('締切時刻の形式が正しくありません。');
   if (dueTime && !dueDate) throw new TaskError('締切時刻を設定する場合は締切日も入力してください。');
   const priority = input.priority == null ? 'normal' : input.priority;
   if (!taskPriorities.includes(priority)) throw new TaskError('優先度を選択してください。');

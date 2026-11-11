@@ -1,6 +1,6 @@
 # 协作预留与课程数据约定
 
-当前已完成メンバーA的非AI课程管理与メンバーB的非AI课题・Todo管理，并已整合在同一页面。AI、后端保持预留。
+当前已完成メンバーA的非AI课程管理与メンバーB的非AI课题・Todo管理，并已整合在同一页面。学习计划已接入前端 DeepSeek 调用；Todo 的 AI 功能保持预留。
 
 ## 获取课程
 
@@ -30,7 +30,8 @@ window.addEventListener('campus-planner:courses-changed', (event) => {
   id: '稳定的UUID或导入ID',
   name: 'ネットワーク演習',  // 必填，最多60字符
   day: 0,                   // 周一=0，周六=5，周日=6
-  period: 1,                // 第一时限=0，第五时限=4
+  startTime: '10:40',       // HH:MM，精确到分钟
+  endTime: '12:10',         // 同一天内，晚于开始时间
   room: '情報棟 302',         // 最多40字符
   teacher: '田中先生',        // 最多40字符
   color: 'sage',            // sage/blue/peach/lavender/sand/rose
@@ -40,7 +41,7 @@ window.addEventListener('campus-planner:courses-changed', (event) => {
 }
 ```
 
-一个记录代表每周重复的一个授课时段；同一科目在不同日／时限上有不同ID。编辑保留ID，新建生成UUID，导入保留文件中的ID。同一曜日、时限仅允许一条记录，JSON导入同样检查重复。
+一个记录代表每周重复的一个授课时段；同一科目在不同日期或时刻有不同 ID。编辑保留 ID，新建生成 UUID，导入保留文件中的 ID。同一天的授课时间不能重叠。读取旧版课表时会把课节编号转换为原有的开始／结束时刻。
 
 课题通过 `courseId` 引用该ID。课程删除时**不会级联删除任务**；课题模块保留任务，显示“授業削除済み”，并可在编辑时重新选择课程。
 
@@ -71,19 +72,19 @@ window.addEventListener('campus-planner:courses-changed', (event) => {
 课程只使用 `campus-planner.courses.v1`：
 
 ```js
-{ schemaVersion: 1, courses: [], updatedAt: 'ISO 8601 timestamp 或 null' }
+{ schemaVersion: 2, courses: [], updatedAt: 'ISO 8601 timestamp 或 null' }
 ```
 
 课程模块不会使用 `localStorage.clear()`，也不会操作其他key。Todo、子任务和AI计划应使用各自的命名key。未确定联合迁移方案前，不要直接改写课程存储；应通过课程服务读取。
 
 `courseStore.getStatus()` 返回 `{ updatedAt, issue }`，问题分为无法访问和数据损坏。普通保存出错不会把未保存的内容写入内存，UI也不会显示保存成功；损坏数据需备份后显式恢复或清空。跨标签页采用保存前版本检查，避免无提示覆盖其他标签页的修改；localStorage不提供多人协作或服务器同步。
 
-## AI接口预留
+## 共用 DeepSeek 接口
 
-`src/services/api.js` 保留三项函数，目前仅抛出“准备中”提示，不连接外部服务：
+`src/services/api.js` 的 `requestDeepSeekJSON(instructions, input)` 从浏览器调用 DeepSeek Chat Completions，统一处理鉴权、超时、HTTP 错误和 JSON 解析。业务函数负责验证各自的返回结构。在本地回环地址运行时，每次请求都会自动读取项目根目录的 `deepseek.local.json`，密钥只在请求时保留在内存中。静态服务器会提供该文件，启动时必须绑定 `127.0.0.1`，不要把含该文件的目录部署到线上。请求固定使用 `deepseek-flash`（V4.1 Flash），45 秒超时。
 
-- `generateStudyPlan(input)`：メンバーA后续使用。
-- `extractTask(input)`：课题页已调用，传入 `{ text, courses: [{ id, name }], today: 'YYYY-MM-DD' }`；期望返回可直接填入课题对话框的部分课题字段（`title`、`courseId`、`dueDate`、`dueTime`、`priority`、`notes`），用户确认后才保存。
-- `decomposeTask(input)`：メンバーB后续使用，子任务结构待定。
+- `generateStudyPlan(input)` 已接入。返回 `{ tasks: [{ task, title }], dayOrder: [], blockedTimes: [{ day, startTime, endTime }] }`，其中 `task` 是本次请求里的课题编号，从 1 开始。星期编号从 0（周一）到 6（周日），时刻使用 HH:MM。浏览器在排程和保存时避开 blockedTimes。
+- `extractTask(input)` 为 B 保留。课题页传入 `{ text, courses: [{ id, name }], today: 'YYYY-MM-DD' }`，期望返回可填入课题对话框的字段，用户确认后保存。
+- `decomposeTask(input)` 为 B 保留，子任务格式待定。
 
-设置页列出的 `/api/study-plan`、`/api/tasks/extract`、`/api/tasks/decompose` 是拟定路径。请求／响应JSON、错误结构、课题及计划验证规则，以及后端是否获准使用，留待双方和老师确认。API密钥不得放入浏览器或localStorage。
+学习计划按周一日期保存在 `campus-planner.study-plan.v1.YYYY-MM-DD`，与课表和 Todo 的存储独立。

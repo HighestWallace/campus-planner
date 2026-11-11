@@ -17,9 +17,9 @@ function makeStore(storage = memoryStorage()) {
   return createCourseStore(storage, { makeId: () => `course-${++nextId}`, now: () => timestamp });
 }
 function input(overrides = {}) {
-  return { name: 'ネットワーク演習', day: 0, period: 1, room: '302', teacher: '田中先生', color: 'sage', category: '専門科目', code: 'NET201', notes: 'PCを持参', ...overrides };
+  return { name: 'ネットワーク演習', day: 0, startTime: '10:40', endTime: '12:10', room: '302', teacher: '田中先生', color: 'sage', category: '専門科目', code: 'NET201', notes: 'PCを持参', ...overrides };
 }
-const snapshot = (courses, extras = {}) => JSON.stringify({ schemaVersion: 1, courses, updatedAt: timestamp, ...extras });
+const snapshot = (courses, extras = {}) => JSON.stringify({ schemaVersion: 2, courses, updatedAt: timestamp, ...extras });
 
 test('first use is empty and does not silently save demo data', () => {
   const storage = memoryStorage();
@@ -50,23 +50,24 @@ test('update retains the ID, permits the original slot, and persists changed fie
   assert.deepEqual(makeStore(storage).getCourses(), [changed]);
 });
 
-test('creating a duplicate day/period leaves storage and state unchanged', () => {
+test('creating a course at overlapping times leaves storage and state unchanged', () => {
   const storage = memoryStorage();
   const store = makeStore(storage);
   store.create(input({ day: 5 }));
   const before = storage.getItem(COURSE_STORAGE_KEY);
-  assert.throws(() => store.create(input({ day: 5, name: '別の授業' })), (error) => error.code === 'conflict' && error.message.includes('土曜日') && error.message.includes('ネットワーク演習'));
+  assert.throws(() => store.create(input({ day: 5, startTime: '12:09', endTime: '12:11', name: '別の授業' })), (error) => error.code === 'conflict' && error.message.includes('土曜日') && error.message.includes('ネットワーク演習'));
   assert.equal(storage.getItem(COURSE_STORAGE_KEY), before);
   assert.equal(store.getCourses().length, 1);
 });
 
-test('moving a course into an occupied slot is rejected, but other slots are accepted', () => {
+test('moving a course into a conflict is rejected and adjacent minutes are allowed', () => {
   const store = makeStore();
   const first = store.create(input());
   const second = store.create(input({ day: 1, name: '情報数学' }));
   assert.throws(() => store.update(second.id, input(), second), { code: 'conflict' });
-  const moved = store.update(second.id, input({ day: 4, period: 4 }), second);
-  assert.equal(moved.day, 4);
+  const moved = store.update(second.id, input({ day: 0, startTime: '12:10', endTime: '12:11' }), second);
+  assert.equal(moved.startTime, '12:10');
+  assert.equal(moved.endTime, '12:11');
   assert.equal(store.getCourses()[0].id, first.id);
 });
 
@@ -84,7 +85,7 @@ test('deletion persists and never touches the teammate’s separate task key', (
 test('invalid course fields are rejected before writing', async (t) => {
   const invalid = [
     { name: '   ' }, { name: 'a'.repeat(61) }, { day: -1 }, { day: 7 }, { day: '1' },
-    { period: 5 }, { period: 1.5 }, { color: 'red' }, { category: 'other' },
+    { startTime: '09:00:59' }, { endTime: '10:40' }, { endTime: '24:00' }, { color: 'red' }, { category: 'other' },
     { room: 'a'.repeat(41) }, { teacher: 12 }, { code: 'a'.repeat(21) }, { notes: 'a'.repeat(2001) },
   ];
   for (const overrides of invalid) {
@@ -99,12 +100,13 @@ test('invalid course fields are rejected before writing', async (t) => {
 test('import rejects malformed JSON, unsupported versions, invalid IDs and duplicates', () => {
   const course = { ...input(), id: 'c1' };
   const invalid = [
-    '{', 'null', snapshot([course], { schemaVersion: 2 }),
+    '{', 'null', snapshot([course], { schemaVersion: 3 }),
     snapshot([{ ...course, id: '<bad>' }]),
     snapshot([course, { ...course, day: 1 }]),
     snapshot([course, { ...course, id: 'c2' }]),
     snapshot([course], { updatedAt: 12 }),
-    snapshot([{ ...course, period: 8 }]),
+    snapshot([{ ...course, period: 8 }], { schemaVersion: 1 }),
+    snapshot([course, { ...course, id: 'c2', startTime: '12:09', endTime: '13:00' }]),
   ];
   for (const value of invalid) assert.throws(() => parseBackup(value));
 });
@@ -196,12 +198,12 @@ test('getCourses returns detached snapshots for collaborators', () => {
 });
 
 test('summary follows additions and deletions, and empty data is valid', () => {
-  assert.deepEqual(getTimetableStats([]), { count: 0, hours: 0, freeSlots: 35 });
+  assert.deepEqual(getTimetableStats([]), { count: 0, minutes: 0 });
   const store = makeStore();
   store.replace(demoCourses);
-  assert.deepEqual(getTimetableStats(store.getCourses()), { count: 10, hours: 15, freeSlots: 25 });
+  assert.deepEqual(getTimetableStats(store.getCourses()), { count: 10, minutes: 900 });
   store.remove('c1');
-  assert.deepEqual(getTimetableStats(store.getCourses()), { count: 9, hours: 13.5, freeSlots: 26 });
+  assert.deepEqual(getTimetableStats(store.getCourses()), { count: 9, minutes: 810 });
 });
 
 test('HTML-like user input is stored as text and safely escaped for rendering', () => {
@@ -209,4 +211,24 @@ test('HTML-like user input is stored as text and safely escaped for rendering', 
   const course = validateCourse({ ...input({ name }), id: 'safe-id' });
   assert.equal(course.name, name);
   assert.equal(escapeHtml(course.name), '&lt;b&gt;授業 &amp; &quot;演習&quot;&lt;/b&gt;');
+});
+
+test('legacy stored courses and backups retain IDs and exact original times', () => {
+  const storage = memoryStorage();
+  const { startTime, endTime, ...course } = input({ id: 'linked-course' });
+  const legacy = snapshot([{ ...course, period: 1 }], { schemaVersion: 1 });
+  storage.setItem(COURSE_STORAGE_KEY, legacy);
+  const store = makeStore(storage);
+  const [restored] = store.getCourses();
+  assert.equal(restored.id, 'linked-course');
+  assert.equal(restored.startTime, startTime);
+  assert.equal(restored.endTime, endTime);
+  assert.equal(storage.getItem(COURSE_STORAGE_KEY), legacy);
+  assert.deepEqual(parseBackup(legacy).courses, [restored]);
+  store.update(restored.id, { ...restored, startTime: '10:41', endTime: '11:17' }, restored);
+  const saved = JSON.parse(storage.getItem(COURSE_STORAGE_KEY));
+  assert.equal(saved.schemaVersion, 2);
+  assert.equal(saved.courses[0].id, restored.id);
+  assert.equal(saved.courses[0].period, undefined);
+  assert.equal(getTimetableStats(makeStore(storage).getCourses()).minutes, 36);
 });
