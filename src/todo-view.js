@@ -3,7 +3,7 @@ import { icon } from './components/icons.js';
 import { escapeHtml as html } from './components/html.js';
 import { weekdays } from './data/timetable.js';
 import { formatTimeRange } from './services/local-time.js';
-import { TASK_STORAGE_KEY, MAX_SUBTASKS, MAX_SUBTASK_MINUTES, TaskError, priorityLabels, taskPriorities, dueAt, dueStatus, sortTasks, filterTasks, getTaskStats, parseTaskBackup, assertTaskBackupSize, subtaskSummary } from './services/task-store.js';
+import { TASK_STORAGE_KEY, MAX_SUBTASKS, MAX_SUBTASK_MINUTES, TaskError, priorityLabels, taskPriorities, dueAt, dueStatus, sortTasks, filterTasks, getTaskStats, parseTaskBackup, assertTaskBackupSize, subtaskSummary, resolveTaskCourse } from './services/task-store.js';
 import { EXTRACT_TEXT_MAX, buildExtractInput, normalizeExtraction, buildDecomposeInput, reconcileSubtasks, formatMinutes } from './services/task-ai.js';
 import { taskStore } from './services/tasks.js';
 import { api } from './services/api.js';
@@ -82,7 +82,8 @@ function courseGroups(courses) {
 
 function courseLabel(task, byId) {
   if (!task.courseId) return null;
-  const course = byId.get(task.courseId);
+  // 関連したコマが消えても、同じ名前の科目が残っていれば通常どおり表示します。
+  const course = byId.get(task.courseId) ?? resolveTaskCourse(task, [...byId.values()]);
   if (course) return { name: course.name, color: course.color, missing: false };
   return { name: task.courseName || '不明な授業', color: 'missing', missing: true };
 }
@@ -153,10 +154,9 @@ function taskList(tasks, byId) {
   return groupMeta.filter(([key]) => grouped.get(key).length).map(([key, label]) => `<section class="task-group group-${key}" aria-label="${label}"><h3>${label}<span>${grouped.get(key).length}</span></h3>${grouped.get(key).map((task) => taskItem(task, byId, now)).join('')}</section>`).join('');
 }
 
-/** 授業が削除された課題があるか。「削除済みの授業」選択肢の表示と絞り込みの有効性の両方に使います。 */
+/** 科目ごと削除された課題があるか。「削除済みの授業」選択肢の表示と絞り込みの有効性の両方に使います。 */
 function hasMissingCourse(courses, tasks) {
-  const known = new Set(courses.map((course) => course.id));
-  return tasks.some((task) => task.courseId && !known.has(task.courseId));
+  return tasks.some((task) => task.courseId && !resolveTaskCourse(task, courses));
 }
 
 function courseFilterOptions(courses, tasks) {
@@ -168,12 +168,12 @@ function courseFilterOptions(courses, tasks) {
 }
 
 function applyFilters(tasks, courses) {
-  const courseIds = new Set(courses.map((course) => course.id));
-  if (filters.course.includes(',') || (filters.course !== 'all' && filters.course !== 'none' && filters.course !== 'missing')) {
+  if (!['all', 'none', 'missing'].includes(filters.course)) {
+    // 科目の選択肢（同じ科目のコマのIDをカンマで連結）。名前で科目に対応付けた課題も含めます。
     const ids = new Set(filters.course.split(','));
-    return filterTasks(tasks, { status: filters.status }).filter((task) => ids.has(task.courseId));
+    return filterTasks(tasks, { status: filters.status }).filter((task) => ids.has(resolveTaskCourse(task, courses)?.id));
   }
-  return filterTasks(tasks, { status: filters.status, course: filters.course, courseIds });
+  return filterTasks(tasks, { status: filters.status, course: filters.course, courses });
 }
 
 export function todoPage() {
@@ -271,7 +271,8 @@ function setTaskError(message) {
 
 function fillCourseSelect(select, task) {
   const { courses, byId } = courseIndex();
-  const selected = task?.courseId || '';
+  // 関連したコマが消えていても、同じ名前の科目が残っていればその科目を選んだ状態にします。
+  const selected = task?.courseId ? (resolveTaskCourse(task, courses)?.id ?? task.courseId) : '';
   const options = ['<option value="">授業に関係しないTodo</option>'];
   for (const group of courseGroups(courses)) {
     const value = group.ids.includes(selected) ? selected : group.ids[0];

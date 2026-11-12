@@ -176,17 +176,37 @@ export function sortTasks(tasks) {
 }
 
 /**
- * status: all | open | done | overdue
- * course: all | none（授業に関係しないTodo） | missing（授業が削除済み） | 授業ID
+ * 課題が関連する、今の時間割の授業を返します（保存データは変更しません）。
+ * 1. courseId の授業がまだあればそれを返します。
+ * 2. なければ courseName の控えで同じ名前の科目を探し、どれか1コマでも残っていれば
+ *    その科目の最初のコマ（曜日・開始時刻順）を返します（同じ科目の別のコマを消しただけの場合など）。
+ * 3. 科目ごと時間割から消えていれば null（「授業削除済み」）。
  */
-export function filterTasks(tasks, { status = 'all', course = 'all', courseIds = null, now = new Date() } = {}) {
+export function resolveTaskCourse(task, courses) {
+  if (!task.courseId) return null;
+  const exact = courses.find((course) => course.id === task.courseId);
+  if (exact || !task.courseName) return exact ?? null;
+  return courses.filter((course) => course.name === task.courseName)
+    .sort((a, b) => a.day - b.day || String(a.startTime).localeCompare(String(b.startTime)))[0] ?? null;
+}
+
+/**
+ * status: all | open | done | overdue
+ * course: all | none（授業に関係しないTodo） | missing（科目ごと削除済み） | 授業ID
+ * courses を渡すと、missing は resolveTaskCourse で判定します（courseIds は以前の呼び出し方との互換用）。
+ */
+export function filterTasks(tasks, { status = 'all', course = 'all', courses = null, courseIds = null, now = new Date() } = {}) {
   return tasks.filter((task) => {
     if (status === 'open' && task.completed) return false;
     if (status === 'done' && !task.completed) return false;
     if (status === 'overdue' && dueStatus(task, now) !== 'overdue') return false;
     if (course === 'none') return !task.courseId;
-    if (course === 'missing') return Boolean(task.courseId && courseIds && !courseIds.has(task.courseId));
-    if (course !== 'all') return task.courseId === course;
+    if (course === 'missing') {
+      if (!task.courseId) return false;
+      if (courses) return !resolveTaskCourse(task, courses);
+      return Boolean(courseIds && !courseIds.has(task.courseId));
+    }
+    if (course !== 'all') return (courses ? resolveTaskCourse(task, courses)?.id : task.courseId) === course;
     return true;
   });
 }

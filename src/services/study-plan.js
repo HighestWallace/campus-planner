@@ -1,6 +1,18 @@
 import { clockMinutes as minutes, isTimeRange, localNow, timesOverlap } from './local-time.js';
+import { subtaskSummary } from './task-store.js';
 
 const priorities = { high: 0, normal: 1, low: 2 };
+export const DEFAULT_TASK_MINUTES = 60;
+const MAX_TASK_MINUTES = 10080;
+
+/**
+ * 課題の見積もり時間の初期値：サブタスクがあれば未完了サブタスクの目安時間の合計、なければ60分。
+ * 「AIで分解」で出した目安時間が、そのまま学習計画の作業時間になります（上限10080分）。
+ */
+export function defaultEstimateMinutes(task) {
+  const remaining = subtaskSummary(task).remainingMinutes;
+  return remaining > 0 ? Math.min(remaining, MAX_TASK_MINUTES) : DEFAULT_TASK_MINUTES;
+}
 
 function asDate(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;

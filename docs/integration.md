@@ -43,7 +43,7 @@ window.addEventListener('campus-planner:courses-changed', (event) => {
 
 一个记录代表每周重复的一个授课时段；同一科目在不同日期或时刻有不同 ID。编辑保留 ID，新建生成 UUID，导入保留文件中的 ID。同一天的授课时间不能重叠。读取旧版课表时会把课节编号转换为原有的开始／结束时刻。
 
-课题通过 `courseId` 引用该ID。课程删除时**不会级联删除任务**；课题模块保留任务，显示“授業削除済み”，并可在编辑时重新选择课程。
+课题通过 `courseId` 引用该ID。课程删除时**不会级联删除任务**；课题模块保留任务。读取时用 `resolveTaskCourse(task, courses)`（`task-store.js`）判断关联课程：`courseId` 的时段还在就用它；不在时用课题的 `courseName` 快照在当前课表中找同名科目，只要还有任意一个时段，就视为课程还在，正常显示，颜色和 ID 取该科目当前的第一个时段（曜日・开始时刻顺）；只有整个科目都不在时才显示“授業削除済み”，并可在编辑时重新选择课程。这只是读取时的解析，不改写已保存的 `courseId`；用户打开课题并保存时，才会写入当前选中时段的 ID。
 
 同科目多个授课时段的聚合规则（当前实现）：授业名＋授业代码相同的记录在课程选择器和筛选中合并为一个选项；保存时 `courseId` 记录该科目第一个时段的ID（若课题原本关联的是同组其他时段，则保持原ID）。
 
@@ -72,7 +72,7 @@ window.addEventListener('campus-planner:courses-changed', (event) => {
 
 - v2 新增 `subtasks`。v1 的保存数据和备份仍可读取（视为 `subtasks: []`），下次保存时写成 v2。旧版页面读到 v2 数据会按“数据异常”处理、不会覆盖，刷新页面即可加载新版。
 - 子任务放在课题内部而不是单独的 key，这样删除课题、备份和恢复时不会出现孤立的子任务，多标签页冲突检查也只需一处。
-- 学习计划如需参考子任务，可用 `subtaskSummary(task)`（`task-store.js`）取得 `{ total, done, minutes, remainingMinutes }`。目前学习计划的预计耗时仍默认 60 分钟，没有使用子任务的合计。
+- 学习计划的预计耗时初始值由 `defaultEstimateMinutes(task)`（`study-plan.js`）决定：有子任务时取未完成子任务的分钟合计（`subtaskSummary(task).remainingMinutes`，上限 10080），没有子任务或都没填分钟时为 60 分钟。用户在学习计划里改过、或该周已保存的估时优先。
 
 ## 存储隔离
 

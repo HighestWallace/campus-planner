@@ -166,7 +166,7 @@ function sidebar() {
     </nav>
     <div class="sidebar-bottom">
       <div class="semester-note"><span class="small-leaf">${icon('leaf')}</span><span>小さな一歩を、毎日。<small>Make room for what matters.</small></span></div>
-      <div class="profile"><span class="avatar">CM</span><span class="profile-copy">CHEN MINGDONG<small>マイワークスペース</small></span><span class="profile-status" title="マイワークスペース"></span></div>
+      <div class="profile"><span class="avatar">U</span><span class="profile-copy">USER<small>マイワークスペース</small></span><span class="profile-status" title="マイワークスペース"></span></div>
     </div>
   </aside>`;
 }

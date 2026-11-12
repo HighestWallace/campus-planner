@@ -4,7 +4,7 @@ import { weekdays } from './data/timetable.js';
 import { api } from './services/api.js';
 import { courseStore } from './services/courses.js';
 import { taskStore } from './services/tasks.js';
-import { availableSlots, checkConditions, checkPlan, dateInWeek, isBlockedTime, schedule, weekStart } from './services/study-plan.js';
+import { availableSlots, checkConditions, checkPlan, dateInWeek, defaultEstimateMinutes, isBlockedTime, schedule, weekStart } from './services/study-plan.js';
 import { isClockTime, localNow } from './services/local-time.js';
 
 let week;
@@ -66,7 +66,7 @@ function currentDraft() {
 }
 
 function estimate(draft, task) {
-  return draft.estimates.get(task.id) ?? { selected: !draft.raw || Boolean(draft.storageError), minutes: 60 };
+  return draft.estimates.get(task.id) ?? { selected: !draft.raw || Boolean(draft.storageError), minutes: defaultEstimateMinutes(task) };
 }
 
 function selectedTasks(draft) {
@@ -83,7 +83,7 @@ function readSources() {
 function taskControls(draft) {
   const tasks = taskStore.getTasks().filter((task) => !task.completed);
   if (!tasks.length) return '<p class="form-info">計画を作るには、課題・Todoに未完了の項目を登録してください。</p>';
-  return `<details class="plan-tasks" ${draft.tasksOpen ? 'open' : ''}><summary>対象の課題と見積もり（${tasks.length}件）</summary><p class="field-hint">初期値は1件60分です。対象と残りの作業時間を調整できます。</p><div class="plan-task-list">${tasks.map((task) => {
+  return `<details class="plan-tasks" ${draft.tasksOpen ? 'open' : ''}><summary>対象の課題と見積もり（${tasks.length}件）</summary><p class="field-hint">初期値は、サブタスクがある課題は未完了サブタスクの目安時間の合計、ない課題は60分です。対象と残りの作業時間を調整できます。</p><div class="plan-task-list">${tasks.map((task) => {
     const { selected, minutes } = estimate(draft, task);
     return `<div class="plan-task-row"><label><input type="checkbox" data-plan-task="${html(task.id)}" name="selected" ${selected ? 'checked' : ''}> ${html(task.title)}</label><label class="field"><span class="sr-only">${html(task.title)}の残り時間（分）</span><input type="number" data-plan-task="${html(task.id)}" name="minutes" inputmode="numeric" value="${html(minutes || '')}" ${selected ? '' : 'disabled'}></label></div>`;
   }).join('')}</div></details>`;

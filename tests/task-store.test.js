@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createTaskStore, TASK_STORAGE_KEY, parseTaskBackup, validateTask, dueStatus, sortTasks, filterTasks, getTaskStats, MAX_TASKS, MAX_TASK_BACKUP_BYTES, assertTaskBackupSize, MAX_SUBTASKS, TASK_SCHEMA_VERSION, subtaskSummary } from '../src/services/task-store.js';
+import { createTaskStore, TASK_STORAGE_KEY, parseTaskBackup, validateTask, dueStatus, sortTasks, filterTasks, getTaskStats, MAX_TASKS, MAX_TASK_BACKUP_BYTES, assertTaskBackupSize, MAX_SUBTASKS, TASK_SCHEMA_VERSION, subtaskSummary, resolveTaskCourse } from '../src/services/task-store.js';
 import { createCourseStore, COURSE_STORAGE_KEY } from '../src/services/course-store.js';
 
 const timestamp = '2026-11-09T03:00:00.000Z';
@@ -107,6 +107,27 @@ test('deleting a course keeps linked tasks and their course name', () => {
   assert.equal(kept.courseName, 'ネットワーク演習');
   const missing = filterTasks([kept], { course: 'missing', courseIds: new Set(courses.getCourses().map((c) => c.id)) });
   assert.equal(missing.length, 1);
+  assert.equal(filterTasks([kept], { course: 'missing', courses: courses.getCourses() }).length, 1);
+});
+
+test('a task whose slot was deleted still belongs to the subject while any slot with the same name remains', () => {
+  const course = (id, name, day, startTime) => ({ id, name, day, startTime, endTime: '23:00' });
+  const timetable = [course('wed', '情報処理', 2, '13:00'), course('mon', '情報処理', 0, '09:00'), course('net', 'ネットワーク演習', 1, '10:40')];
+  const linked = task({ courseId: 'gone', courseName: '情報処理' });
+  // ID が残っていればそのコマ
+  assert.equal(resolveTaskCourse(task({ courseId: 'wed', courseName: '情報処理' }), timetable).id, 'wed');
+  // ID が消えても同じ名前の科目があれば、その科目の最初のコマ（曜日・開始時刻順）
+  assert.equal(resolveTaskCourse(linked, timetable).id, 'mon');
+  // 科目ごと消えた場合と、授業に関係しない Todo は null
+  assert.equal(resolveTaskCourse(linked, timetable.filter((c) => c.name !== '情報処理')), null);
+  assert.equal(resolveTaskCourse(task({ courseId: 'gone', courseName: '' }), timetable), null);
+  assert.equal(resolveTaskCourse(task({ courseId: '', courseName: '' }), timetable), null);
+  // 絞り込み：まだ科目があれば「削除済み」に入らず、科目の絞り込みに入ります
+  assert.equal(filterTasks([linked], { course: 'missing', courses: timetable }).length, 0);
+  assert.equal(filterTasks([linked], { course: 'mon', courses: timetable }).length, 1);
+  assert.equal(filterTasks([linked], { course: 'missing', courses: [timetable[2]] }).length, 1);
+  // 保存データは変わりません
+  assert.equal(linked.courseId, 'gone');
 });
 
 test('removeCompleted only deletes finished tasks', () => {
