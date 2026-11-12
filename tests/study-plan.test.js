@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { availableSlots, checkPlan, schedule, weekStart } from '../src/services/study-plan.js';
+import { availableSlots, checkPlan, defaultEstimateMinutes, schedule, weekStart } from '../src/services/study-plan.js';
 import { localNow } from '../src/services/local-time.js';
 
 const settings = {
@@ -113,4 +113,14 @@ test('a class and a study session can be separated by an exact one-minute bounda
   assert.deepEqual(sessions.map(({ startTime, endTime }) => [startTime, endTime]), [['09:16', '09:17']]);
   assert.deepEqual(checkPlan(conditions, [task], classes, sessions, now), []);
   assert.throws(() => checkPlan(conditions, [task], classes, [{ ...sessions[0], startTime: '09:15', endTime: '09:16' }], now), /授業と重複/);
+});
+
+test('the default estimate is the remaining subtask minutes, falling back to 60', () => {
+  const sub = (minutes, done = false) => ({ id: `s${minutes}${done}`, title: 'x', minutes, done });
+  assert.equal(defaultEstimateMinutes({}), 60);
+  assert.equal(defaultEstimateMinutes({ subtasks: [] }), 60);
+  assert.equal(defaultEstimateMinutes({ subtasks: [sub(45, true), sub(30), sub(90), sub(null)] }), 120);
+  assert.equal(defaultEstimateMinutes({ subtasks: [sub(45, true)] }), 60); // すべて完了 → 60分
+  assert.equal(defaultEstimateMinutes({ subtasks: [sub(null)] }), 60); // 目安時間なし → 60分
+  assert.equal(defaultEstimateMinutes({ subtasks: Array.from({ length: 20 }, (_, i) => ({ ...sub(1440), id: `s${i}` })) }), 10080);
 });

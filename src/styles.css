@@ -576,6 +576,52 @@ body:has(dialog[open]) { overflow: hidden; }
 .priority-fieldset .weekday-options { max-width: 220px; }
 .task-completed-field { display: flex; align-items: center; gap: 8px; font-size: 11px; color: #6a7860; margin-bottom: 19px; cursor: pointer; }
 .task-completed-field input { width: 15px; height: 15px; accent-color: #6f8f5c; }
+.task-subtasks { display: inline-flex; align-items: center; gap: 3px; font-variant-numeric: tabular-nums; color: #7f9170; }
+.task-subtasks .icon { width: 11px; height: 11px; }
+.task-subtasks.all-done { color: #5f8550; }
+.task-ai-card[aria-busy="true"] textarea { opacity: .7; }
+.task-ai-card .button:disabled { opacity: .7; cursor: progress; }
+/* AI読み取り結果の確認 */
+.task-ai-review { background: #fbf6e6; border: 1px solid #efe1b9; border-radius: 6px; padding: 11px 13px; margin-bottom: 19px; font-size: 10px; line-height: 1.8; color: #7a6a3d; }
+.task-ai-review strong { display: block; font-weight: 600; }
+.task-ai-review ul { margin: 6px 0 0; padding-left: 17px; }
+.task-ai-review li b { font-weight: 600; }
+.task-ai-review details { margin-top: 6px; color: #998b60; }
+.task-ai-review summary { cursor: pointer; }
+.task-ai-review details p { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+#task-form .needs-check { color: #9a6d18; }
+#task-form .needs-check > input, #task-form .needs-check > select, #task-form .needs-check > textarea { border-color: #e2b85a; background: #fffaf0; box-shadow: 0 0 0 2px #f7ebcc; }
+/* 選択中の優先度が分かるよう、ボタンではなく選択肢全体を囲みます。 */
+#task-form fieldset.needs-check .weekday-options { border-radius: 7px; outline: 1px solid #e2b85a; outline-offset: 3px; box-shadow: 0 0 0 5px #f7ebcc; }
+.check-badge { display: inline-block; margin-left: 6px; padding: 1px 5px; border-radius: 3px; background: #f7e7bd; color: #8a6414; font-size: 8px; vertical-align: 1px; }
+#task-form fieldset.needs-check legend::after { content: '要確認'; display: inline-block; margin-left: 6px; padding: 1px 5px; border-radius: 3px; background: #f7e7bd; color: #8a6414; font-size: 8px; }
+/* サブタスク */
+.subtask-fieldset legend { display: flex; align-items: baseline; gap: 8px; width: 100%; }
+.subtask-total { font-size: 9px; color: #93a085; font-variant-numeric: tabular-nums; }
+.subtask-list { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 6px; }
+.subtask-list[hidden] { display: none; }
+.subtask-row { display: grid; grid-template-columns: 28px minmax(0, 1fr) 76px 28px; align-items: center; gap: 6px; }
+.subtask-row input { min-width: 0; border: 1px solid #dfe5d8; background: #fdfdfa; border-radius: 5px; min-height: 36px; padding: 7px 9px; color: #55674a; font-size: 11px; }
+.subtask-row.done .subtask-title { color: #a2aa98; text-decoration: line-through; }
+.subtask-check { position: relative; display: grid; place-items: center; width: 28px; height: 36px; cursor: pointer; }
+.subtask-check input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+.subtask-check span { display: grid; place-items: center; width: 17px; height: 17px; border: 1.5px solid #bfcab3; border-radius: 4px; color: transparent; background: #fff; }
+.subtask-check span .icon { width: 11px; height: 11px; }
+.subtask-check input:checked + span { background: #6f8f5c; border-color: #6f8f5c; color: #fff; }
+.subtask-check input:focus-visible + span { outline: 2px solid #538169; outline-offset: 2px; }
+.subtask-minutes { display: flex; align-items: center; gap: 4px; font-size: 10px; color: #8a987a; }
+.subtask-minutes input { width: 100%; padding-inline: 7px; text-align: right; }
+.subtask-remove { width: 28px; height: 32px; }
+.subtask-status { font-size: 9px; color: #6f8f5c; line-height: 1.7; }
+.subtask-status:empty { display: none; }
+.subtask-status .note-link { margin-left: 6px; font-size: 9px; }
+.subtask-fieldset:disabled .subtask-list { opacity: .6; }
+.subtask-actions { display: flex; gap: 8px; margin: 8px 0 6px; }
+.subtask-actions .button { min-height: 34px; font-size: 10px; }
+.subtask-actions .button .icon { width: 13px; height: 13px; }
+.subtask-actions .ai-button { width: auto; justify-content: center; gap: 6px; }
+.subtask-actions .button:disabled { opacity: .6; cursor: not-allowed; }
+.subtask-fieldset[aria-busy="true"] .ai-button { cursor: progress; }
 @media (max-width: 1080px) {
   .dashboard-aside .todo-aside { grid-column: 1 / -1; }
 }
@@ -590,6 +636,10 @@ body:has(dialog[open]) { overflow: hidden; }
   .quick-task input[name="title"] { flex-basis: calc(100% - 30px); }
   .quick-task input[type="date"] { flex: 1; border-left: 0; padding-left: 0; }
   .task-course { max-width: 160px; }
+  .subtask-row { grid-template-columns: 28px minmax(0, 1fr) 64px 28px; gap: 4px; }
+  .subtask-actions .button { flex: 1; }
+  /* iOS Safari が入力時に拡大しないよう、文字入力欄は16px相当にします。 */
+  .quick-task input, .task-ai-card textarea, #task-form input:not([type="checkbox"]):not([type="radio"]), #task-form select, #task-form textarea { font-size: 16px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; }

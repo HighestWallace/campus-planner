@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createTaskStore, TASK_STORAGE_KEY, parseTaskBackup, validateTask, dueStatus, sortTasks, filterTasks, getTaskStats, MAX_TASKS, MAX_TASK_BACKUP_BYTES, assertTaskBackupSize } from '../src/services/task-store.js';
+import { createTaskStore, TASK_STORAGE_KEY, parseTaskBackup, validateTask, dueStatus, sortTasks, filterTasks, getTaskStats, MAX_TASKS, MAX_TASK_BACKUP_BYTES, assertTaskBackupSize, MAX_SUBTASKS, TASK_SCHEMA_VERSION, subtaskSummary, resolveTaskCourse } from '../src/services/task-store.js';
 import { createCourseStore, COURSE_STORAGE_KEY } from '../src/services/course-store.js';
 
 const timestamp = '2026-11-09T03:00:00.000Z';
@@ -107,6 +107,27 @@ test('deleting a course keeps linked tasks and their course name', () => {
   assert.equal(kept.courseName, 'ネットワーク演習');
   const missing = filterTasks([kept], { course: 'missing', courseIds: new Set(courses.getCourses().map((c) => c.id)) });
   assert.equal(missing.length, 1);
+  assert.equal(filterTasks([kept], { course: 'missing', courses: courses.getCourses() }).length, 1);
+});
+
+test('a task whose slot was deleted still belongs to the subject while any slot with the same name remains', () => {
+  const course = (id, name, day, startTime) => ({ id, name, day, startTime, endTime: '23:00' });
+  const timetable = [course('wed', '情報処理', 2, '13:00'), course('mon', '情報処理', 0, '09:00'), course('net', 'ネットワーク演習', 1, '10:40')];
+  const linked = task({ courseId: 'gone', courseName: '情報処理' });
+  // ID が残っていればそのコマ
+  assert.equal(resolveTaskCourse(task({ courseId: 'wed', courseName: '情報処理' }), timetable).id, 'wed');
+  // ID が消えても同じ名前の科目があれば、その科目の最初のコマ（曜日・開始時刻順）
+  assert.equal(resolveTaskCourse(linked, timetable).id, 'mon');
+  // 科目ごと消えた場合と、授業に関係しない Todo は null
+  assert.equal(resolveTaskCourse(linked, timetable.filter((c) => c.name !== '情報処理')), null);
+  assert.equal(resolveTaskCourse(task({ courseId: 'gone', courseName: '' }), timetable), null);
+  assert.equal(resolveTaskCourse(task({ courseId: '', courseName: '' }), timetable), null);
+  // 絞り込み：まだ科目があれば「削除済み」に入らず、科目の絞り込みに入ります
+  assert.equal(filterTasks([linked], { course: 'missing', courses: timetable }).length, 0);
+  assert.equal(filterTasks([linked], { course: 'mon', courses: timetable }).length, 1);
+  assert.equal(filterTasks([linked], { course: 'missing', courses: [timetable[2]] }).length, 1);
+  // 保存データは変わりません
+  assert.equal(linked.courseId, 'gone');
 });
 
 test('removeCompleted only deletes finished tasks', () => {
@@ -171,7 +192,7 @@ test('backup round trip, and bad imports cannot replace existing tasks', () => {
   const good = store.getTasks()[0];
   const invalid = ['{', 'null', '{"schemaVersion":1,"courses":[],"updatedAt":null}',
     JSON.stringify({ schemaVersion: 1, kind: 'tasks', tasks: [good, good] }),
-    JSON.stringify({ schemaVersion: 2, kind: 'tasks', tasks: [] })];
+    JSON.stringify({ schemaVersion: 3, kind: 'tasks', tasks: [] })];
   for (const value of invalid) assert.throws(() => parseTaskBackup(value));
 });
 
@@ -225,6 +246,7 @@ test('the largest backup the app can export is accepted by the import size check
   const largest = (makeText) => Array.from({ length: MAX_TASKS }, (_, i) => validateTask({
     id: `t${i}`.padEnd(100, 'x'), title: makeText(80), courseId: `c${i}`.padEnd(100, 'y'), courseName: makeText(60),
     dueDate: '2026-11-13', dueTime: '17:00', priority: 'high', notes: makeText(2000),
+    subtasks: Array.from({ length: MAX_SUBTASKS }, (_, j) => ({ id: `s${i}-${j}`.padEnd(100, 'z'), title: makeText(80), minutes: 1440, done: true })),
     completed: true, completedAt: timestamp, createdAt: timestamp,
   }));
   const cases = {
@@ -247,4 +269,47 @@ test('the largest backup the app can export is accepted by the import size check
   }
   assert.ok(bytes(makeStore().exportJSON()) < 1024 * 1024);
   assert.throws(() => assertTaskBackupSize(MAX_TASK_BACKUP_BYTES + 1));
+});
+
+test('subtasks get ids on save, persist with the task, and are validated', () => {
+  const storage = memoryStorage();
+  const store = makeStore(storage);
+  const created = store.create(input({ subtasks: [{ title: ' 資料を集める ', minutes: 45 }, { title: '下書き', minutes: null, done: true }] }));
+  assert.deepEqual(created.subtasks, [
+    { id: 'task-1', title: '資料を集める', minutes: 45, done: false },
+    { id: 'task-2', title: '下書き', minutes: null, done: true },
+  ]);
+  assert.equal(created.id, 'task-3');
+  assert.deepEqual(makeStore(storage).getTasks()[0].subtasks, created.subtasks);
+  // 既存のIDは保持し、新しい行だけにIDを付けます。
+  const updated = store.update(created.id, { ...created, subtasks: [...created.subtasks, { title: '見直し', minutes: 20 }] }, created);
+  assert.deepEqual(updated.subtasks.map((item) => item.id), ['task-1', 'task-2', 'task-4']);
+  assert.deepEqual(subtaskSummary(updated), { total: 3, done: 1, minutes: 65, remainingMinutes: 20 + 45 });
+  const before = storage.getItem(TASK_STORAGE_KEY);
+  for (const subtasks of [
+    [{ title: '', minutes: 10 }],
+    [{ title: 'x', minutes: 0 }],
+    [{ title: 'x', minutes: 1.5 }],
+    [{ title: 'x', minutes: 1441 }],
+    [{ title: 'x', done: 'yes' }],
+    [{ title: 'あ'.repeat(81) }],
+    Array.from({ length: MAX_SUBTASKS + 1 }, (_, i) => ({ title: `作業${i}` })),
+    [{ id: 'dup', title: 'a' }, { id: 'dup', title: 'b' }],
+    'not-an-array',
+  ]) {
+    assert.throws(() => store.update(updated.id, { ...updated, subtasks }, updated), undefined, JSON.stringify(subtasks).slice(0, 60));
+  }
+  assert.equal(storage.getItem(TASK_STORAGE_KEY), before);
+});
+
+test('version 1 data without subtasks still loads, and saving writes the current version', () => {
+  const storage = memoryStorage();
+  const old = { id: 'old1', title: '旧データ', courseId: '', courseName: '', dueDate: '', dueTime: '', priority: 'normal', notes: '', completed: false, completedAt: null, createdAt: timestamp };
+  storage.setItem(TASK_STORAGE_KEY, JSON.stringify({ schemaVersion: 1, kind: 'tasks', tasks: [old], updatedAt: timestamp }));
+  const store = makeStore(storage);
+  assert.equal(store.getStatus().issue, null);
+  assert.deepEqual(store.getTasks()[0].subtasks, []);
+  store.setCompleted('old1', true, store.getTasks()[0]);
+  assert.equal(JSON.parse(storage.getItem(TASK_STORAGE_KEY)).schemaVersion, TASK_SCHEMA_VERSION);
+  assert.deepEqual(parseTaskBackup(JSON.stringify({ schemaVersion: 1, kind: 'tasks', tasks: [old] })).tasks[0].subtasks, []);
 });
