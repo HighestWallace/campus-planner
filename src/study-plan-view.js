@@ -122,7 +122,7 @@ export function studyPlanPanels() {
       </fieldset></form>
     </section>
     <section class="panel plan-result">
-      <div class="panel-heading"><div class="panel-title"><h2 id="plan-result-title" tabindex="-1">週間学習プラン</h2><span class="subtle-tag">現地時間</span></div><span class="result-status" role="status">${saved ? '保存済み' : ready ? '未保存' : '未作成'}</span></div>
+      <div class="panel-heading"><div class="panel-title"><h2 id="plan-result-title" tabindex="-1">週間学習プラン</h2></div><span class="result-status" role="status">${saved ? '保存済み' : ready ? '未保存' : '未作成'}</span></div>
       <div class="plan-body">
         ${draft.storageError ? `<p class="form-error" role="alert">${html(draft.storageError)}</p>` : ''}
         ${draft.storageError && typeof draft.raw === 'string' ? `<div class="backup-buttons">
@@ -132,7 +132,7 @@ export function studyPlanPanels() {
         ${draft.error ? `<p id="plan-error" class="form-error" role="alert" tabindex="-1">${html(draft.error)}</p>` : ''}
         ${settings.blockedTimes?.length ? `<div class="form-info"><div><strong>学習できない時間</strong><br>${settings.blockedTimes.map((block) => `${weekdays[block.day]}曜 ${block.startTime}–${block.endTime}`).join('、')}</div></div>` : ''}
         ${shortages.length ? `<div class="form-info plan-shortage" role="status"><div><strong>学習時間が不足しています</strong><ul>${shortages.map((task) => `<li>${html(task.title)}：あと ${task.minutes} 分</li>`).join('')}</ul></div></div>` : ''}
-        ${sessions.length ? '' : `<div class="plan-empty">${icon('calendar')}<h2>${ready ? '予定がまだありません' : '空き時間から学習計画をつくる'}</h2><p>条件を選んで作成するか、予定を追加してください。</p></div>`}
+        ${sessions.length ? '' : `<div class="plan-empty">${icon('calendar')}<h2>${ready ? '予定がまだありません' : 'まだ計画がありません'}</h2><p>左の条件を選んで「AIで学習計画を作成」するか、予定を手で追加してください。</p></div>`}
         <form id="plan-edit"><fieldset>
           ${sessions.map((session, index) => sessionEditor(session, index, tasks)).join('')}
           <div class="plan-actions">
@@ -144,7 +144,7 @@ export function studyPlanPanels() {
           </div>
         </fieldset></form>
       </div>
-      <div class="result-footer">${icon('check')}週ごとに、このブラウザに保存します。${dateInWeek(week, 0)} 〜 ${dateInWeek(week, 6)}</div>
+      <div class="result-footer">週ごとにこのブラウザに保存します。${dateInWeek(week, 0)} 〜 ${dateInWeek(week, 6)}</div>
     </section></div>`;
 }
 

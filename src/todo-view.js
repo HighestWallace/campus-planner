@@ -188,34 +188,31 @@ export function todoPage() {
   return `${issueBanner()}${pageHeading()}
     <div class="dashboard-layout"><div class="dashboard-primary">
       <section class="overview-strip task-overview" aria-label="課題のサマリー">
-        <div class="overview-item"><span class="stat-icon sage">${icon('todo')}</span><div><span class="stat-label">未完了</span><div class="stat-value">${stats.open} <span>件</span></div></div></div>
-        <div class="overview-item"><span class="stat-icon rose">${icon('clock')}</span><div><span class="stat-label">期限切れ</span><div class="stat-value">${stats.overdue} <span>件</span></div></div></div>
-        <div class="overview-item"><span class="stat-icon sand">${icon('calendar')}</span><div><span class="stat-label">3日以内</span><div class="stat-value">${stats.dueSoon} <span>件</span></div></div></div>
-        <div class="overview-item"><span class="stat-icon blue">${icon('check')}</span><div><span class="stat-label">完了</span><div class="stat-value">${stats.done} <span>件</span></div></div></div>
+        <div class="overview-item"><span class="stat-label">未完了</span><div class="stat-value">${stats.open}<span>件</span></div></div>
+        <div class="overview-item"><span class="stat-label">期限切れ</span><div class="stat-value">${stats.overdue}<span>件</span></div></div>
+        <div class="overview-item"><span class="stat-label">3日以内</span><div class="stat-value">${stats.dueSoon}<span>件</span></div></div>
+        <div class="overview-item"><span class="stat-label">完了</span><div class="stat-value">${stats.done}<span>件</span></div></div>
       </section>
       <section class="panel task-panel" aria-labelledby="task-list-title">
-        <div class="panel-heading"><div class="panel-title"><h2 id="task-list-title">課題・Todo一覧</h2><span class="subtle-tag">BY DEADLINE</span></div><label class="filter-select"><select id="task-course-filter" aria-label="授業で絞り込み">${courseFilterOptions(courses, tasks)}</select>${icon('down')}</label></div>
+        <div class="panel-heading"><div class="panel-title"><h2 id="task-list-title">課題・Todo一覧</h2></div><label class="filter-select"><select id="task-course-filter" aria-label="授業で絞り込み">${courseFilterOptions(courses, tasks)}</select>${icon('down')}</label></div>
         <form id="quick-task-form" class="quick-task" autocomplete="off"><span class="quick-plus">${icon('plus')}</span><label class="sr-only" for="quick-title">課題名</label><input id="quick-title" name="title" maxlength="80" placeholder="課題・Todoを入力してEnter（例：レポート第3回）" ${disabled} required><label class="sr-only" for="quick-due">締切日</label><input id="quick-due" name="dueDate" type="date" ${disabled} title="締切日（任意）"><button class="button primary" type="submit" ${disabled}>追加</button></form>
         <div class="task-tabs" role="group" aria-label="完了状態で絞り込み">${tab('open', '未完了', stats.open)}${tab('overdue', '期限切れ', stats.overdue)}${tab('done', '完了', stats.done)}${tab('all', 'すべて', stats.total)}</div>
         <div class="task-list">${taskList(applyFilters(tasks, courses), byId)}</div>
         <div class="calendar-foot"><span>${icon('info')}締切が近い順に表示 · クリックで詳細・編集</span>${stats.done ? `<button class="note-link" data-action="clear-completed-tasks" ${disabled}>完了済みを削除</button>` : ''}</div>
       </section>
       <div class="quiet-note">${icon('info')}<p>${taskStore.getStatus().updatedAt ? `最終保存：${html(new Date(taskStore.getStatus().updatedAt).toLocaleString('ja-JP'))}` : '登録した課題はこのブラウザに自動保存されます。'}</p><button class="note-link" data-action="export-tasks">バックアップ</button></div>
-    </div><aside class="dashboard-aside" aria-label="課題の追加サポート">${extractCard()}${decomposeNote()}</aside></div>`;
+    </div><aside class="dashboard-aside" aria-label="課題の追加サポート">${extractCard()}</aside></div>`;
 }
 
 function pageHeading() {
-  return `<div class="page-heading"><div><div class="eyebrow">ONE TASK AT A TIME</div><h1>やることを、見える場所に。</h1><p>授業の課題も、自分のTodoも。締切が近い順にひと目で。</p></div><div class="heading-actions"><button class="button primary" data-action="add-task" ${taskStore.getStatus().issue ? 'disabled' : ''}>${icon('plus')}課題を追加</button></div></div>`;
+  return `<div class="page-heading"><div><h1>課題・Todo</h1></div><div class="heading-actions"><button class="button primary" data-action="add-task" ${taskStore.getStatus().issue ? 'disabled' : ''}>${icon('plus')}課題を追加</button></div></div>`;
 }
 
 function extractCard() {
   const disabled = extracting || taskStore.getStatus().issue ? 'disabled' : '';
-  return `<section class="ai-card task-ai-card" aria-busy="${extracting}"><div class="ai-card-top"><span class="ai-icon">${icon('sparkles')}</span><span class="ai-beta">AI</span></div><h2>文章から、<br>課題を追加。</h2><form id="extract-task-form"><label class="sr-only" for="extract-text">課題の文章</label><textarea id="extract-text" name="text" rows="3" maxlength="${EXTRACT_TEXT_MAX}" placeholder="例：来週の金曜13時までに情報処理のレポート（A4・2枚）をMoodleで提出" ${extracting ? 'readonly' : ''}></textarea><button class="button ai-button" type="submit" id="extract-submit" ${disabled}>${extracting ? '読み取り中…' : `課題を読み取る ${icon('arrow')}`}</button></form><span class="ai-card-note">文章と授業名・時間をAIに送信します。読み取った内容は、確認してから保存します。</span></section>`;
+  return `<section class="panel task-ai-card" aria-busy="${extracting}"><div class="aside-heading"><h2>文章から追加</h2><span class="ai-badge">AI</span></div><p class="aside-subtitle">授業のお知らせなどを貼り付けると、課題名・授業・締切を読み取ります。</p><form id="extract-task-form"><label class="sr-only" for="extract-text">課題の文章</label><textarea id="extract-text" name="text" rows="4" maxlength="${EXTRACT_TEXT_MAX}" placeholder="例：来週の金曜13時までに情報処理のレポート（A4・2枚）をMoodleで提出" ${extracting ? 'readonly' : ''}></textarea><button class="button secondary full-width ai-button" type="submit" id="extract-submit" ${disabled}>${extracting ? '読み取り中…' : '読み取る'}</button></form><p class="card-note">文章と授業名・時間をAIに送信します。保存する前に内容を確認できます。</p></section>`;
 }
 
-function decomposeNote() {
-  return `<section class="todo-placeholder"><div class="aside-heading"><h2>${icon('sparkles')}タスク分解</h2><span class="outline-tag">AI</span></div><p>課題を「資料収集」「下書き」「見直し」などの<br>作業に分け、所要時間の目安を提案します。</p><span class="integration-note"><i></i>課題の詳細画面の「AIで分解」から利用できます</span></section>`;
-}
 
 // ---------- 時間割画面の右カラム ----------
 
@@ -225,12 +222,12 @@ export function todoAsideCard() {
   const issue = taskStore.getStatus().issue;
   const open = sortTasks(taskStore.getTasks().filter((task) => !task.completed));
   const upcoming = open.slice(0, 4);
-  return `<section class="panel todo-aside"><div class="aside-heading"><h2>${icon('todo')}課題・Todo</h2><span class="date-pill">未完了 ${open.length}</span></div>
+  return `<section class="panel todo-aside"><div class="aside-heading"><h2>締切の近い課題</h2><span class="date-pill">未完了 ${open.length}</span></div>
     ${issue ? `<p class="aside-subtitle">${html(issue.message)}</p>` : upcoming.length ? `<div class="todo-aside-list">${upcoming.map((task) => {
       const course = courseLabel(task, byId);
       return `<button class="todo-aside-item due-${dueStatus(task, now)}" data-task="${task.id}"><span class="todo-aside-dot ${course && !course.missing ? course.color : 'plain'}"></span><span><strong>${html(task.title)}</strong><small>${course ? `${html(course.name)} · ` : ''}${html(dueText(task, now))}</small></span></button>`;
     }).join('')}</div>` : `<p class="aside-subtitle">未完了の課題はありません。</p>`}
-    <button class="button secondary full-width" data-view="todo">課題一覧を開く ${icon('arrow')}</button></section>`;
+    <button class="button secondary full-width" data-view="todo">課題一覧へ ${icon('arrow')}</button></section>`;
 }
 
 // ---------- 設定画面 ----------
@@ -243,7 +240,7 @@ export function todoSettingsPanel() {
 // ---------- ダイアログ ----------
 
 export function todoDialog() {
-  return `<dialog id="task-dialog" class="course-dialog" aria-labelledby="task-dialog-title"><form id="task-form"><div class="dialog-heading"><div><span class="eyebrow">ONE THING AT A TIME</span><h2 id="task-dialog-title">課題を追加</h2></div><button type="button" class="icon-button" data-action="close-task-dialog" aria-label="閉じる">${icon('close')}</button></div><p class="dialog-description">授業の課題や、自分のTodoを登録しましょう。</p>
+  return `<dialog id="task-dialog" class="course-dialog" aria-labelledby="task-dialog-title"><form id="task-form"><div class="dialog-heading"><h2 id="task-dialog-title">課題を追加</h2><button type="button" class="icon-button" data-action="close-task-dialog" aria-label="閉じる">${icon('close')}</button></div>
     <div id="task-ai-review" class="task-ai-review" role="status" hidden><strong id="task-ai-summary"></strong><ul id="task-ai-uncertain"></ul><details><summary>読み取った文章</summary><p id="task-ai-source"></p></details></div>
     <label class="field">課題名 <span class="required-label">必須</span><input name="title" placeholder="例：ネットワーク演習 レポート第3回" maxlength="80" required></label>
     <label class="field">関連する授業<select name="courseId"></select><small class="field-hint" id="task-course-hint"></small></label>
@@ -260,7 +257,7 @@ export function todoDialog() {
     <div class="form-info">${icon('info')}締切時刻を空欄にすると、その日の終わりまでが締切になります。</div>
     <p id="task-error" class="form-error" role="alert" hidden></p>
     <div id="task-delete-confirm" class="delete-confirm" hidden><strong>この課題を削除しますか？</strong><p>課題一覧から削除されます。この操作は取り消せません。</p><div class="dialog-actions"><button type="button" class="button secondary" data-action="cancel-task-delete">戻る</button><button type="button" class="button danger" data-action="confirm-task-delete">削除する</button></div></div>
-    <div class="dialog-actions" id="task-actions"><button class="button danger" type="button" id="delete-task" data-action="request-task-delete" hidden>削除</button><button type="button" class="button secondary" data-action="close-task-dialog">キャンセル</button><button class="button primary" type="submit">保存する ${icon('check')}</button></div></form></dialog>`;
+    <div class="dialog-actions" id="task-actions"><button class="button danger" type="button" id="delete-task" data-action="request-task-delete" hidden>削除</button><button type="button" class="button secondary" data-action="close-task-dialog">キャンセル</button><button class="button primary" type="submit">保存する</button></div></form></dialog>`;
 }
 
 function setTaskError(message) {
@@ -657,7 +654,7 @@ function setExtracting(active) {
   const button = document.querySelector('#extract-submit');
   if (!button) return;
   button.disabled = active || Boolean(taskStore.getStatus().issue);
-  button.innerHTML = active ? '読み取り中…' : `課題を読み取る ${icon('arrow')}`;
+  button.textContent = active ? '読み取り中…' : '読み取る';
   document.querySelector('#extract-text').readOnly = active;
   button.closest('.task-ai-card')?.setAttribute('aria-busy', String(active));
 }
