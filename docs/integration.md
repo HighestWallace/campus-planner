@@ -92,7 +92,7 @@ window.addEventListener('campus-planner:courses-changed', (event) => {
 
 - `generateStudyPlan(input)` 已接入。返回 `{ tasks: [{ task, title }], dayOrder: [], blockedTimes: [{ day, startTime, endTime }] }`，其中 `task` 是本次请求里的课题编号，从 1 开始。星期编号从 0（周一）到 6（周日），时刻使用 HH:MM。浏览器在排程和保存时避开 blockedTimes。
 - `extractTask(input)` 已接入（B）。输入由 `src/services/task-ai.js` 的 `buildExtractInput` 生成：`{ text, today, calendar: [{ date, weekday }]（今天起21天）, courses: [{ id, name, slots: [{ day, startTime, endTime }] }] }`。同科目多时段合并为一项，`id` 用第一个时段。返回 `{ title, courseId, dueDate, dueTime, priority, notes, uncertain: [{ field, reason }] }`，由 `normalizeExtraction` 校验：不在课表里的 courseId、格式错误的日期／时刻会被丢弃并标为需确认；早于今天的截止日、只有时刻没有日期也会标出。结果只填入课题对话框，用户确认后才保存；请求失败时以原文作为标题打开对话框。
-- `decomposeTask(input)` 已接入（B）。输入由 `buildDecomposeInput` 生成：`{ title, courseName, dueDate, dueTime, notes, today, existing: ['已有子任务名'] }`。返回 `{ subtasks: [{ title, minutes }] }`，由 `normalizeSubtasks` 去重、去空、限制件数（一次最多10件，合计不超过20件）并把 minutes 取整到 1〜1440。结果追加到对话框中的子任务列表，用户保存课题时才写入。
+- `decomposeTask(input)` 已接入（B），语义是「重新分解＋整表替换」。输入由 `buildDecomposeInput` 生成：`{ title, courseName, dueDate, dueTime, notes, today, existing: [{ title, minutes, done }] }`（existing 为当前的子任务）。AI 返回分解后的**完整列表** `{ subtasks: [{ title, minutes }] }`，提示词要求保留的作业沿用 existing 里的原名、完成的作业必须保留。客户端用 `reconcileSubtasks` 整体替换当前列表：名称匹配的旧项继承 id、完成状态和用户填写的分钟数；未出现在结果里的未完成项删除；新项以未完成追加；合计最多20件。名称匹配前做轻量归一化（`subtaskKey`：NFKC、去空白、去结尾标点）。AI 把已完成的作业换了说法时，旧的已完成项仍保留在列表前面，避免完成记录丢失。替换后可点「元に戻す」恢复；结果只在对话框中，保存课题时才写入。
 - B 的两个请求都使用 `reasoningEffort: 'low'`。发送内容：文章原文、课程名和上课时间；或课题名、课程名、截止、备注和已有子任务名。
 
 学习计划按周一日期保存在 `campus-planner.study-plan.v1.YYYY-MM-DD`，与课表和 Todo 的存储独立。

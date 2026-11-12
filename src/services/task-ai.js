@@ -4,7 +4,6 @@ import { isClockTime, localDate } from './local-time.js';
 import { taskPriorities, MAX_SUBTASKS, MAX_SUBTASK_MINUTES } from './task-store.js';
 
 export const EXTRACT_TEXT_MAX = 500;
-export const DECOMPOSE_MAX = 10;
 const jsWeekdays = ['日', '月', '火', '水', '木', '金', '土'];
 
 /** 確認が必要な項目として扱えるフィールドと、その表示名。 */
@@ -53,7 +52,7 @@ export function buildExtractInput(text, courseGroups, now = new Date()) {
  */
 export function normalizeExtraction(result, { text, courseIds, today }) {
   if (!result || typeof result !== 'object' || Array.isArray(result)) {
-    throw new Error('DeepSeekの読み取り結果の形式が正しくありません。再試行してください。');
+    throw new Error('AIの読み取り結果の形式が正しくありません。再試行してください。');
   }
   const uncertain = new Map();
   const flag = (field, reason) => { if (!uncertain.has(field)) uncertain.set(field, reason); };
@@ -103,7 +102,7 @@ export function normalizeExtraction(result, { text, courseIds, today }) {
   };
 }
 
-/** decomposeTask に渡す入力。 */
+/** decomposeTask に渡す入力。existing は今のサブタスク（名前・目安時間・完了状態）です。 */
 export function buildDecomposeInput(task, existing = [], now = new Date()) {
   return {
     title: String(task.title ?? '').trim().slice(0, 80),
@@ -112,34 +111,68 @@ export function buildDecomposeInput(task, existing = [], now = new Date()) {
     dueTime: task.dueTime || '',
     notes: String(task.notes ?? '').slice(0, 2000),
     today: localDate(now),
-    existing: existing.map((item) => item.title).filter(Boolean).slice(0, MAX_SUBTASKS),
+    existing: existing.filter((item) => item.title).slice(0, MAX_SUBTASKS)
+      .map(({ title, minutes, done }) => ({ title, minutes: minutes ?? null, done: Boolean(done) })),
   };
 }
 
 /**
- * AI が提案したサブタスクを整えます。既存と同じ名前の作業は除き、
- * 追加後の合計が上限（20件）を超えないよう件数を絞ります。
+ * 作業名の照合用キー。AI が全角・半角、空白、語尾の句読点だけを変えた場合も同じ作業とみなします。
+ * 例：「資料を集める。」「資料を　集める」→ 同じキー
  */
-export function normalizeSubtasks(result, existing = []) {
+export function subtaskKey(title) {
+  return String(title ?? '').normalize('NFKC').toLowerCase().replace(/\s+/g, '').replace(/[。．.、,，!！?？・…]+$/u, '');
+}
+
+const toMinutes = (value) => {
+  const raw = Number(value);
+  return Number.isFinite(raw) && raw > 0 ? Math.min(MAX_SUBTASK_MINUTES, Math.max(1, Math.round(raw))) : null;
+};
+
+/**
+ * 分け直した結果（AI が返す完全な一覧）で、今のサブタスクを置き換えます。
+ * - 名前が一致した既存の作業：id・完了状態・利用者が入れた目安時間と元の名前を引き継ぎます。
+ * - 結果に出てこなかった未完了の作業：外します。
+ * - 結果に出てこなかった完了済みの作業：AI が言い換えても完了の記録が消えないよう、先頭に残します。
+ * - 新しい作業：未完了として追加します。
+ * 合計は20件まで。並び順は AI が返した順（残した完了済みの作業はその前）です。
+ */
+export function reconcileSubtasks(result, existing = []) {
   if (!result || typeof result !== 'object' || !Array.isArray(result.subtasks)) {
-    throw new Error('DeepSeekの分解結果の形式が正しくありません。再試行してください。');
+    throw new Error('AIの分解結果の形式が正しくありません。再試行してください。');
   }
-  const seen = new Set(existing.map((item) => clean(item.title, 80)));
-  const room = Math.max(0, Math.min(DECOMPOSE_MAX, MAX_SUBTASKS - existing.length));
-  const subtasks = [];
+  const unused = new Map();
+  for (const item of existing) {
+    const key = subtaskKey(item.title);
+    if (key && !unused.has(key)) unused.set(key, item);
+  }
+  const proposed = [];
+  const seen = new Set();
   for (const item of result.subtasks) {
-    if (subtasks.length >= room) break;
     const title = clean(item?.title, 80);
-    if (!title || seen.has(title)) continue;
-    seen.add(title);
-    const raw = Number(item.minutes);
-    const minutes = Number.isFinite(raw) && raw > 0 ? Math.min(MAX_SUBTASK_MINUTES, Math.max(1, Math.round(raw))) : null;
-    subtasks.push({ title, minutes, done: false });
+    const key = subtaskKey(title);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    const previous = unused.get(key);
+    if (previous) {
+      unused.delete(key);
+      proposed.push({ ...previous, minutes: previous.minutes ?? toMinutes(item.minutes), done: Boolean(previous.done), kept: true });
+    } else {
+      proposed.push({ title, minutes: toMinutes(item.minutes), done: false, kept: false });
+    }
   }
-  if (!subtasks.length) {
-    throw new Error(room ? 'DeepSeekから新しいサブタスクを取得できませんでした。課題名やメモを具体的にして再試行してください。' : `サブタスクは${MAX_SUBTASKS}件まで登録できます。`);
+  if (!proposed.length) {
+    throw new Error('AIからサブタスクを取得できませんでした。課題名やメモを具体的にして再試行してください。');
   }
-  return subtasks;
+  const keptDone = [...unused.values()].filter((item) => item.done);
+  const subtasks = [...keptDone, ...proposed].slice(0, MAX_SUBTASKS);
+  const removed = [...unused.values()].filter((item) => !item.done);
+  return {
+    subtasks: subtasks.map(({ kept, ...item }) => item),
+    kept: keptDone.length + subtasks.filter((item) => item.kept).length,
+    added: subtasks.filter((item) => item.kept === false).length,
+    removed: removed.length + proposed.filter((item) => item.kept && !subtasks.includes(item)).length,
+  };
 }
 
 /** 90 → 「1時間30分」 */

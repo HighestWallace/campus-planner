@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildExtractInput, normalizeExtraction, buildDecomposeInput, normalizeSubtasks, calendarFrom, formatMinutes } from '../src/services/task-ai.js';
+import { buildExtractInput, normalizeExtraction, buildDecomposeInput, reconcileSubtasks, subtaskKey, calendarFrom, formatMinutes } from '../src/services/task-ai.js';
 import { MAX_SUBTASKS } from '../src/services/task-store.js';
 
 const NOW = new Date(2026, 10, 12, 9, 30); // 2026-11-12（木）
@@ -50,30 +50,61 @@ test('a past due date, or a time without a date, is flagged', () => {
   assert.throws(() => normalizeExtraction([], context));
 });
 
-test('decompose input lists existing subtasks; results are cleaned, deduplicated and capped', () => {
-  const input = buildDecomposeInput({ title: ' レポート ', courseName: '情報処理', dueDate: '2026-11-13', dueTime: '', notes: 'A4' }, [{ title: '資料を集める' }], NOW);
-  assert.deepEqual(input, { title: 'レポート', courseName: '情報処理', dueDate: '2026-11-13', dueTime: '', notes: 'A4', today: '2026-11-12', existing: ['資料を集める'] });
-  const result = normalizeSubtasks({ subtasks: [
-    { title: '資料を集める', minutes: 30 }, // 既存と重複
-    { title: ' 構成を考える ', minutes: 29.6 },
-    { title: '構成を考える', minutes: 10 }, // 提案内の重複
-    { title: '下書き', minutes: '90' },
-    { title: '見直し', minutes: -5 },
+test('decompose input sends the current subtasks with minutes and done state', () => {
+  const input = buildDecomposeInput({ title: ' レポート ', courseName: '情報処理', dueDate: '2026-11-13', dueTime: '', notes: 'A4' },
+    [{ id: 's1', title: '資料を集める', minutes: 45, done: true }, { title: '構成を考える' }, { title: '' }], NOW);
+  assert.deepEqual(input, { title: 'レポート', courseName: '情報処理', dueDate: '2026-11-13', dueTime: '', notes: 'A4', today: '2026-11-12',
+    existing: [{ title: '資料を集める', minutes: 45, done: true }, { title: '構成を考える', minutes: null, done: false }] });
+});
+
+test('re-decomposing replaces the list: kept items inherit id, done and minutes; others are removed or added', () => {
+  const existing = [
+    { id: 's1', title: '資料を集める', minutes: 40, done: true },   // 残す（完了・時間を引き継ぐ）
+    { id: 's2', title: '構成を考える', minutes: null, done: false }, // 残す（時間は AI の値で補う）
+    { id: 's3', title: '図書館に行く', minutes: 30, done: false },   // 外す
+  ];
+  const { subtasks, kept, added, removed } = reconcileSubtasks({ subtasks: [
+    { title: '資料を集める', minutes: 90 },
+    { title: '構成を考える。', minutes: 25 },  // 語尾の句読点だけ違う → 同じ作業
+    { title: '下書きを書く', minutes: '90' },
+    { title: '下書きを書く', minutes: 10 },    // 提案内の重複
     { title: '', minutes: 10 },
+    { title: '見直す', minutes: -5 },
     { title: '長時間', minutes: 99999 },
-  ] }, [{ title: '資料を集める' }]);
-  assert.deepEqual(result, [
-    { title: '構成を考える', minutes: 30, done: false },
-    { title: '下書き', minutes: 90, done: false },
-    { title: '見直し', minutes: null, done: false },
+  ] }, existing);
+  assert.deepEqual(subtasks, [
+    { id: 's1', title: '資料を集める', minutes: 40, done: true },
+    { id: 's2', title: '構成を考える', minutes: 25, done: false },
+    { title: '下書きを書く', minutes: 90, done: false },
+    { title: '見直す', minutes: null, done: false },
     { title: '長時間', minutes: 1440, done: false },
   ]);
+  assert.deepEqual({ kept, added, removed }, { kept: 2, added: 3, removed: 1 });
+});
+
+test('completed subtasks are never dropped, and names match across width, spaces and trailing punctuation', () => {
+  assert.equal(subtaskKey('資料を　集める。'), subtaskKey('資料を集める'));
+  assert.equal(subtaskKey('ＰＤＦで提出する！'), subtaskKey('pdfで提出する'));
+  assert.notEqual(subtaskKey('資料集め'), subtaskKey('資料を集める'));
+  // AI が完了済みの作業を言い換えた場合も、完了の記録は先頭に残ります。
+  const { subtasks, kept, added, removed } = reconcileSubtasks({ subtasks: [{ title: '資料集め', minutes: 30 }, { title: '下書き', minutes: 60 }] },
+    [{ id: 's1', title: '資料を集める', minutes: 40, done: true }, { id: 's2', title: '要約', minutes: 20, done: false }]);
+  assert.deepEqual(subtasks.map((item) => [item.id ?? '', item.title, item.done]), [['s1', '資料を集める', true], ['', '資料集め', false], ['', '下書き', false]]);
+  assert.deepEqual({ kept, added, removed }, { kept: 1, added: 2, removed: 1 });
+});
+
+test('the reconciled list is capped at 20, and empty or malformed results are rejected without changes', () => {
   const many = { subtasks: Array.from({ length: 30 }, (_, i) => ({ title: `作業${i}`, minutes: 10 })) };
-  assert.equal(normalizeSubtasks(many).length, 10);
-  assert.equal(normalizeSubtasks(many, Array.from({ length: MAX_SUBTASKS - 3 }, (_, i) => ({ title: `既存${i}` }))).length, 3);
-  assert.throws(() => normalizeSubtasks(many, Array.from({ length: MAX_SUBTASKS }, (_, i) => ({ title: `既存${i}` }))), /20件まで/);
-  assert.throws(() => normalizeSubtasks({ subtasks: [{ title: '資料を集める' }] }, [{ title: '資料を集める' }]), /新しいサブタスク/);
-  assert.throws(() => normalizeSubtasks({ tasks: [] }));
+  assert.equal(reconcileSubtasks(many).subtasks.length, MAX_SUBTASKS);
+  const full = Array.from({ length: MAX_SUBTASKS }, (_, i) => ({ id: `s${i}`, title: `既存${i}`, minutes: 10, done: false }));
+  // 20件ある状態でも分け直せます（以前は「20件まで」で止めていました）。
+  const redone = reconcileSubtasks({ subtasks: [{ title: '既存0' }, { title: '新しい作業', minutes: 15 }] }, full);
+  assert.deepEqual(redone.subtasks.map((item) => item.title), ['既存0', '新しい作業']);
+  assert.equal(redone.removed, MAX_SUBTASKS - 1);
+  assert.throws(() => reconcileSubtasks({ subtasks: [] }, full), /取得できませんでした/);
+  assert.throws(() => reconcileSubtasks({ subtasks: [{ title: '  ' }] }, full), /取得できませんでした/);
+  assert.throws(() => reconcileSubtasks({ tasks: [] }), /形式/);
+  assert.throws(() => reconcileSubtasks(null), /形式/);
 });
 
 test('minutes are shown as hours and minutes', () => {

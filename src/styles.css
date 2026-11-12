@@ -614,6 +614,8 @@ body:has(dialog[open]) { overflow: hidden; }
 .subtask-remove { width: 28px; height: 32px; }
 .subtask-status { font-size: 9px; color: #6f8f5c; line-height: 1.7; }
 .subtask-status:empty { display: none; }
+.subtask-status .note-link { margin-left: 6px; font-size: 9px; }
+.subtask-fieldset:disabled .subtask-list { opacity: .6; }
 .subtask-actions { display: flex; gap: 8px; margin: 8px 0 6px; }
 .subtask-actions .button { min-height: 34px; font-size: 10px; }
 .subtask-actions .button .icon { width: 13px; height: 13px; }

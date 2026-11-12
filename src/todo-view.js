@@ -4,7 +4,7 @@ import { escapeHtml as html } from './components/html.js';
 import { weekdays } from './data/timetable.js';
 import { formatTimeRange } from './services/local-time.js';
 import { TASK_STORAGE_KEY, MAX_SUBTASKS, MAX_SUBTASK_MINUTES, TaskError, priorityLabels, taskPriorities, dueAt, dueStatus, sortTasks, filterTasks, getTaskStats, parseTaskBackup, assertTaskBackupSize, subtaskSummary } from './services/task-store.js';
-import { EXTRACT_TEXT_MAX, buildExtractInput, normalizeExtraction, buildDecomposeInput, normalizeSubtasks, formatMinutes } from './services/task-ai.js';
+import { EXTRACT_TEXT_MAX, buildExtractInput, normalizeExtraction, buildDecomposeInput, reconcileSubtasks, formatMinutes } from './services/task-ai.js';
 import { taskStore } from './services/tasks.js';
 import { api } from './services/api.js';
 
@@ -16,6 +16,7 @@ let pendingTaskSync = false;
 let extracting = false;
 let decomposeRun = 0;
 let openedFromExtraction = false;
+let undoSubtasks = null; // 直前の「AIで分解」の前の一覧（元に戻す用）
 let ctx = { notify: () => {}, rerender: () => {}, renderContent: () => {}, confirmDataChange: () => {}, getCourses: () => [] };
 
 export function initTodo(context) {
@@ -209,7 +210,7 @@ function pageHeading() {
 
 function extractCard() {
   const disabled = extracting || taskStore.getStatus().issue ? 'disabled' : '';
-  return `<section class="ai-card task-ai-card" aria-busy="${extracting}"><div class="ai-card-top"><span class="ai-icon">${icon('sparkles')}</span><span class="ai-beta">AI · DeepSeek</span></div><h2>文章から、<br>課題を追加。</h2><form id="extract-task-form"><label class="sr-only" for="extract-text">課題の文章</label><textarea id="extract-text" name="text" rows="3" maxlength="${EXTRACT_TEXT_MAX}" placeholder="例：来週の金曜13時までに情報処理のレポート（A4・2枚）をMoodleで提出" ${extracting ? 'readonly' : ''}></textarea><button class="button ai-button" type="submit" id="extract-submit" ${disabled}>${extracting ? '読み取り中…' : `課題を読み取る ${icon('arrow')}`}</button></form><span class="ai-card-note">文章と授業名・時間をDeepSeekに送信します。読み取った内容は、確認してから保存します。</span></section>`;
+  return `<section class="ai-card task-ai-card" aria-busy="${extracting}"><div class="ai-card-top"><span class="ai-icon">${icon('sparkles')}</span><span class="ai-beta">AI</span></div><h2>文章から、<br>課題を追加。</h2><form id="extract-task-form"><label class="sr-only" for="extract-text">課題の文章</label><textarea id="extract-text" name="text" rows="3" maxlength="${EXTRACT_TEXT_MAX}" placeholder="例：来週の金曜13時までに情報処理のレポート（A4・2枚）をMoodleで提出" ${extracting ? 'readonly' : ''}></textarea><button class="button ai-button" type="submit" id="extract-submit" ${disabled}>${extracting ? '読み取り中…' : `課題を読み取る ${icon('arrow')}`}</button></form><span class="ai-card-note">文章と授業名・時間をAIに送信します。読み取った内容は、確認してから保存します。</span></section>`;
 }
 
 function decomposeNote() {
@@ -253,7 +254,7 @@ export function todoDialog() {
       <ul id="subtask-list" class="subtask-list"></ul>
       <p id="subtask-status" class="subtask-status" role="status"></p>
       <div class="subtask-actions"><button type="button" class="button secondary" data-action="add-subtask">${icon('plus')}追加</button><button type="button" class="button ai-button" data-action="decompose-task" id="decompose-task">${icon('sparkles')}AIで分解</button></div>
-      <small class="field-hint">「AIで分解」は課題名・メモ・締切をDeepSeekに送り、作業と目安時間を提案します。保存するまで課題には反映されません。</small>
+      <small class="field-hint">「AIで分解」は課題名・メモ・締切と今のサブタスクをAIに送り、作業の一覧を分け直します。完了済みの作業は残ります。保存するまで課題には反映されません。</small>
     </fieldset>
     <label class="task-completed-field" id="task-completed-field"><input type="checkbox" name="completed"> 完了済みにする</label>
     <div class="form-info">${icon('info')}締切時刻を空欄にすると、その日の終わりまでが締切になります。</div>
@@ -336,7 +337,9 @@ function setDecomposeBusy(busy) {
   const button = document.querySelector('#decompose-task');
   button.disabled = busy;
   button.innerHTML = busy ? '分解中…' : `${icon('sparkles')}AIで分解`;
-  document.querySelector('.subtask-fieldset').setAttribute('aria-busy', String(busy));
+  const fieldset = document.querySelector('.subtask-fieldset');
+  fieldset.setAttribute('aria-busy', String(busy));
+  fieldset.disabled = busy;
 }
 
 async function decomposeInDialog() {
@@ -348,21 +351,24 @@ async function decomposeInDialog() {
     form.elements.title.focus();
     return;
   }
-  const existing = readSubtasks();
-  if (existing.length >= MAX_SUBTASKS) { setTaskError(`サブタスクは${MAX_SUBTASKS}件まで登録できます。`); return; }
+  // 分け直しは今の一覧を置き換えるため、元に戻せるよう控えておきます（空欄の行も含めて）。
+  const before = readSubtasks();
   const run = ++decomposeRun;
   setTaskError('');
-  status.textContent = 'DeepSeekが作業を分けています…';
-  setDecomposeBusy(true);
+  status.textContent = 'AIが作業を分けています…';
+  setDecomposeBusy(true); // 待っている間はサブタスク欄を編集できません。
   try {
     const courseName = courseIndex().byId.get(form.elements.courseId.value)?.name || '';
-    const result = await api.decomposeTask(buildDecomposeInput({ title, courseName, notes: form.elements.notes.value, dueDate: form.elements.dueDate.value, dueTime: form.elements.dueTime.value }, existing));
+    const result = await api.decomposeTask(buildDecomposeInput({ title, courseName, notes: form.elements.notes.value, dueDate: form.elements.dueDate.value, dueTime: form.elements.dueTime.value }, before));
     if (run !== decomposeRun) return; // ダイアログを閉じた・開き直した場合は結果を使いません。
-    // 待っている間に編集された行も含めて、最新の一覧に追加します。
-    const current = readSubtasks();
-    const added = normalizeSubtasks(result, current);
-    renderSubtasks([...current, ...added]);
-    status.textContent = `${added.length}件のサブタスクを追加しました（合計 約${formatMinutes(added.reduce((sum, item) => sum + (item.minutes ?? 0), 0))}）。内容を確認して「保存する」を押してください。`;
+    const { subtasks, kept, added, removed } = reconcileSubtasks(result, before);
+    renderSubtasks(subtasks);
+    undoSubtasks = before;
+    const total = formatMinutes(subtasks.reduce((sum, item) => sum + (item.minutes ?? 0), 0));
+    const summary = before.length
+      ? `分け直しました：残した作業 ${kept}件・新しい作業 ${added}件・外した作業 ${removed}件（合計 約${total}）。`
+      : `${added}件のサブタスクに分けました（合計 約${total}）。`;
+    status.innerHTML = `${html(summary)}内容を確認して「保存する」を押してください。<button type="button" class="note-link" data-action="undo-decompose">元に戻す</button>`;
   } catch (error) {
     if (run !== decomposeRun) return;
     status.textContent = '';
@@ -426,6 +432,7 @@ export function openTask(taskId, preset = {}, review = null) {
   decomposeRun += 1;
   setDecomposeBusy(false);
   document.querySelector('#subtask-status').textContent = '';
+  undoSubtasks = null;
   setTaskError('');
   document.querySelector('#task-delete-confirm').hidden = true;
   document.querySelector('#task-actions').hidden = false;
@@ -538,6 +545,12 @@ export function handleTodoClick(button) {
       return true;
     }
     case 'decompose-task': decomposeInDialog(); return true;
+    case 'undo-decompose':
+      if (undoSubtasks) renderSubtasks(undoSubtasks);
+      undoSubtasks = null;
+      document.querySelector('#subtask-status').textContent = '分け直す前の一覧に戻しました。';
+      document.querySelector('#decompose-task').focus();
+      return true;
     case 'close-task-dialog': document.querySelector('#task-dialog').close(); return true;
     case 'request-task-delete':
       document.querySelector('#task-delete-confirm').hidden = false;
@@ -648,7 +661,7 @@ function setExtracting(active) {
   button.closest('.task-ai-card')?.setAttribute('aria-busy', String(active));
 }
 
-/** 文章を DeepSeek で読み取り、確認用のダイアログに入れます。保存は利用者が確認してから行います。 */
+/** 文章を AI で読み取り、確認用のダイアログに入れます。保存は利用者が確認してから行います。 */
 async function extractFromText(text) {
   if (extracting) return;
   if (!text) { ctx.notify('課題の内容を文章で入力してください。'); return; }
