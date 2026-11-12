@@ -1,7 +1,7 @@
 import { icon } from './components/icons.js';
 import { escapeHtml as html } from './components/html.js';
 import { weekdays } from './data/timetable.js';
-import { api } from './services/api.js';
+import { AI_ERRORS, api } from './services/api.js';
 import { courseStore } from './services/courses.js';
 import { taskStore } from './services/tasks.js';
 import { availableSlots, checkConditions, checkPlan, dateInWeek, defaultEstimateMinutes, isBlockedTime, schedule, weekStart } from './services/study-plan.js';
@@ -298,7 +298,7 @@ export async function submitPlan(form, ai, render, notify, setLoading) {
         });
         if (!Array.isArray(advice.tasks) || !Array.isArray(advice.dayOrder)
           || !Array.isArray(advice.blockedTimes) || !advice.blockedTimes.every(isBlockedTime)) {
-          throw new Error('DeepSeekの提案形式が正しくありません。再試行してください。');
+          throw new Error(AI_ERRORS.invalidResponse);
         }
         settings = { ...settings, blockedTimes: advice.blockedTimes };
         courses = readSources();

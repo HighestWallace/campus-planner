@@ -3,26 +3,44 @@ const endpoint = 'https://api.deepseek.com/chat/completions';
 const configUrl = new URL('../../deepseek.local.json', import.meta.url);
 const timeoutSeconds = 45;
 
+/**
+ * 画面に表示する AI 関連のエラー文。課題・Todo と学習計画で共通です。
+ * サービス名（接続先）は画面に出しません。詳しい原因は開発者向けにコンソールへ出力します。
+ */
+export const AI_ERRORS = {
+  localhostOnly: 'AI機能を使うには、localhost（127.0.0.1）でアプリを開いてください。',
+  configMissing: 'AIの設定ファイルを読み込めません。READMEの手順で、プロジェクト直下に設定ファイルを置いてください。',
+  configInvalid: 'AIの設定ファイルの内容を確認してください（READMEの手順を参照）。',
+  connection: 'AIに接続できません。通信を確認してください。',
+  unauthorized: 'AIのAPIキーが認証されませんでした。設定ファイルのAPIキーを確認してください。',
+  balance: 'AIサービスの残高が不足しています。アカウントを確認してください。',
+  rateLimit: 'AIの利用制限に達しました。少し待って再試行してください。',
+  timeout: 'AIの応答がタイムアウトしました。再試行してください。',
+  invalidResponse: 'AIから有効な結果を取得できませんでした。再試行してください。',
+  failed: 'AIとの通信に失敗しました。再試行してください。',
+};
+
 async function loadDeepSeekKey(signal) {
   if (!['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)) {
-    throw new Error('DeepSeekのローカル設定を使うには、localhostでアプリを開いてください。');
+    throw new Error(AI_ERRORS.localhostOnly);
   }
   let response;
   try {
     response = await fetch(configUrl, { cache: 'no-store', mode: 'same-origin', redirect: 'error', signal });
-  } catch {
-    throw new Error('プロジェクト直下の deepseek.local.json を読み込めません。');
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    throw new Error(AI_ERRORS.configMissing);
   }
-  if (!response.ok) throw new Error('プロジェクト直下に deepseek.local.json を置いてください。');
+  if (!response.ok) throw new Error(AI_ERRORS.configMissing);
   let data;
   try {
     data = await response.json();
   } catch {
-    throw new Error('deepseek.local.json をJSONとして読み込めません。');
+    throw new Error(AI_ERRORS.configInvalid);
   }
   const apiKey = typeof data?.apiKey === 'string' ? data.apiKey.trim() : '';
   if (!/^sk-[a-zA-Z0-9_-]+$/.test(apiKey)) {
-    throw new Error('deepseek.local.json の apiKey を確認してください。');
+    throw new Error(AI_ERRORS.configInvalid);
   }
   return apiKey;
 }
@@ -52,21 +70,20 @@ export async function requestDeepSeekJSON(instructions, input, { reasoningEffort
           max_tokens: 4096,
         }),
       });
-    } catch {
-      throw new Error('DeepSeekに接続できません。通信を確認してください。');
+    } catch (error) {
+      if (controller.signal.aborted) throw error;
+      throw new Error(AI_ERRORS.connection);
     }
     if (!response.ok) {
-      const messages = {
-        401: 'DeepSeek APIキーが認証されませんでした。',
-        402: 'DeepSeekアカウントの残高を確認してください。',
-        429: 'DeepSeekの利用制限に達しました。少し待って再試行してください。',
-      };
+      const messages = { 401: AI_ERRORS.unauthorized, 402: AI_ERRORS.balance, 429: AI_ERRORS.rateLimit };
       if (messages[response.status]) throw new Error(messages[response.status]);
+      // 接続先の詳しいエラーは画面に出さず、キーを伏せてコンソールにだけ残します。
       const { error } = await response.json().catch(() => ({})) ?? {};
       const detail = typeof error?.message === 'string'
         ? error.message.replaceAll(apiKey, '[redacted]').replace(/sk-[a-zA-Z0-9_-]+/g, '[redacted]').trim().slice(0, 240)
         : '';
-      throw new Error(`DeepSeekとの通信に失敗しました（HTTP ${response.status}）。${detail ? ` ${detail}` : ''}`);
+      console.warn(`AI request failed: HTTP ${response.status}${detail ? ` ${detail}` : ''}`);
+      throw new Error(`${AI_ERRORS.failed}（HTTP ${response.status}）`);
     }
     try {
       const { choices } = await response.json();
@@ -74,13 +91,12 @@ export async function requestDeepSeekJSON(instructions, input, { reasoningEffort
       const result = JSON.parse(choices[0].message.content);
       if (!result || typeof result !== 'object' || Array.isArray(result)) throw new Error();
       return result;
-    } catch {
-      throw new Error('DeepSeekから有効なJSONを取得できませんでした。再試行してください。');
+    } catch (error) {
+      if (controller.signal.aborted) throw error;
+      throw new Error(AI_ERRORS.invalidResponse);
     }
   } catch (error) {
-    if (controller.signal.aborted) {
-      throw new Error(`DeepSeekの応答がタイムアウトしました（${timeoutSeconds}秒）。再試行するか、AIを使わずに作成してください。`);
-    }
+    if (controller.signal.aborted) throw new Error(AI_ERRORS.timeout);
     throw error;
   } finally {
     clearTimeout(timeout);

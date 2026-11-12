@@ -88,7 +88,7 @@ window.addEventListener('campus-planner:courses-changed', (event) => {
 
 ## 共用 DeepSeek 接口
 
-`src/services/api.js` 的 `requestDeepSeekJSON(instructions, input)` 从浏览器调用 DeepSeek Chat Completions，统一处理鉴权、超时、HTTP 错误和 JSON 解析。业务函数负责验证各自的返回结构。在本地回环地址运行时，每次请求都会自动读取项目根目录的 `deepseek.local.json`，密钥只在请求时保留在内存中。静态服务器会提供该文件，启动时必须绑定 `127.0.0.1`，不要把含该文件的目录部署到线上。请求固定使用 `deepseek-flash`（V4.1 Flash），45 秒超时。
+`src/services/api.js` 的 `requestDeepSeekJSON(instructions, input)` 从浏览器调用 DeepSeek Chat Completions，统一处理鉴权、超时、HTTP 错误和 JSON 解析。显示给用户的报错统一使用 `AI_ERRORS`（`api.js` 导出）里的文案，界面上不出现 AI 服务商名称；接口返回的详细错误不显示在界面上，只在去掉密钥后输出到浏览器控制台（`console.warn`）。课题和学习计划使用同一套文案，新增的 AI 功能也请使用它。业务函数负责验证各自的返回结构。在本地回环地址运行时，每次请求都会自动读取项目根目录的 `deepseek.local.json`，密钥只在请求时保留在内存中。静态服务器会提供该文件，启动时必须绑定 `127.0.0.1`，不要把含该文件的目录部署到线上。请求固定使用 `deepseek-flash`（V4.1 Flash），45 秒超时。
 
 - `generateStudyPlan(input)` 已接入。返回 `{ tasks: [{ task, title }], dayOrder: [], blockedTimes: [{ day, startTime, endTime }] }`，其中 `task` 是本次请求里的课题编号，从 1 开始。星期编号从 0（周一）到 6（周日），时刻使用 HH:MM。浏览器在排程和保存时避开 blockedTimes。
 - `extractTask(input)` 已接入（B）。输入由 `src/services/task-ai.js` 的 `buildExtractInput` 生成：`{ text, today, calendar: [{ date, weekday }]（今天起21天）, courses: [{ id, name, slots: [{ day, startTime, endTime }] }] }`。同科目多时段合并为一项，`id` 用第一个时段。返回 `{ title, courseId, dueDate, dueTime, priority, notes, uncertain: [{ field, reason }] }`，由 `normalizeExtraction` 校验：不在课表里的 courseId、格式错误的日期／时刻会被丢弃并标为需确认；早于今天的截止日、只有时刻没有日期也会标出。结果只填入课题对话框，用户确认后才保存；请求失败时以原文作为标题打开对话框。
