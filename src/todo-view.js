@@ -210,7 +210,7 @@ function pageHeading() {
 
 function extractCard() {
   const disabled = extracting || taskStore.getStatus().issue ? 'disabled' : '';
-  return `<section class="panel task-ai-card" aria-busy="${extracting}"><div class="aside-heading"><h2>文章から追加</h2><span class="ai-badge">AI</span></div><p class="aside-subtitle">授業のお知らせなどを貼り付けると、課題名・授業・締切を読み取ります。</p><form id="extract-task-form"><label class="sr-only" for="extract-text">課題の文章</label><textarea id="extract-text" name="text" rows="4" maxlength="${EXTRACT_TEXT_MAX}" placeholder="例：来週の金曜13時までに情報処理のレポート（A4・2枚）をMoodleで提出" ${extracting ? 'readonly' : ''}></textarea><button class="button secondary full-width ai-button" type="submit" id="extract-submit" ${disabled}>${extracting ? '読み取り中…' : '読み取る'}</button></form><p class="card-note">文章と授業名・時間をAIに送信します。保存する前に内容を確認できます。</p></section>`;
+  return `<section class="panel task-ai-card" aria-busy="${extracting}"><div class="aside-heading"><h2>文章から追加</h2><span class="ai-badge">AI</span></div><p class="aside-subtitle">授業のお知らせなどを貼り付けると、課題名・授業・締切を読み取ります。</p><form id="extract-task-form"><label class="sr-only" for="extract-text">課題の文章</label><textarea id="extract-text" name="text" rows="4" maxlength="${EXTRACT_TEXT_MAX}" placeholder="例：来週の金曜13時までに情報処理のレポート（A4・2枚）をMoodleで提出" ${extracting ? 'readonly' : ''}></textarea><button class="button secondary full-width ai-button" type="submit" id="extract-submit" ${disabled}>${extracting ? '読み取り中…' : '読み取る'}</button></form><p class="card-note">文章と授業名・時間をAIに送信します。保存する前に内容を確認できます。</p><p class="card-note">課題を開くと「AIで分解」で作業と目安時間に分けられます。</p></section>`;
 }
 
 
@@ -250,7 +250,7 @@ export function todoDialog() {
     <fieldset class="subtask-fieldset"><legend>サブタスク<span id="subtask-total" class="subtask-total"></span></legend>
       <ul id="subtask-list" class="subtask-list"></ul>
       <p id="subtask-status" class="subtask-status" role="status"></p>
-      <div class="subtask-actions"><button type="button" class="button secondary" data-action="add-subtask">${icon('plus')}追加</button><button type="button" class="button ai-button" data-action="decompose-task" id="decompose-task">${icon('sparkles')}AIで分解</button></div>
+      <div class="subtask-actions"><button type="button" class="button secondary" data-action="add-subtask">${icon('plus')}追加</button><button type="button" class="button secondary ai-button" data-action="decompose-task" id="decompose-task">${icon('sparkles')}AIで分解</button></div>
       <small class="field-hint">「AIで分解」は課題名・メモ・締切と今のサブタスクをAIに送り、作業の一覧を分け直します。完了済みの作業は残ります。保存するまで課題には反映されません。</small>
     </fieldset>
     <label class="task-completed-field" id="task-completed-field"><input type="checkbox" name="completed"> 完了済みにする</label>
