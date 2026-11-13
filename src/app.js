@@ -1,6 +1,6 @@
 import { clockMinutes, formatTimeRange, isClockTime, isTimeRange, localDate } from './services/local-time.js';
 import { icon } from './components/icons.js';
-import { weekdays, weekdayAbbreviations, courseColors, courseCategories } from './data/timetable.js';
+import { weekdays, courseColors, courseCategories } from './data/timetable.js';
 import { demoCourses } from './data/demo.js';
 import { escapeHtml as html } from './components/html.js';
 import { COURSE_STORAGE_KEY, findConflict, conflictMessage, getTimetableStats, parseBackup } from './services/course-store.js';
@@ -153,20 +153,18 @@ async function importCourses(input) {
 }
 
 function sidebar() {
-  const nav = (view, symbol, label) => `<button class="nav-item ${state.view === view ? 'active' : ''}" data-view="${view}" aria-label="${label}" title="${label}" ${state.view === view ? 'aria-current="page"' : ''}>${icon(symbol)}<span>${label}</span>${state.view === view ? '<span class="nav-dot"></span>' : ''}</button>`;
+  const nav = (view, symbol, label) => `<button class="nav-item ${state.view === view ? 'active' : ''}" data-view="${view}" aria-label="${label}" title="${label}" ${state.view === view ? 'aria-current="page"' : ''}>${icon(symbol)}<span>${label}</span></button>`;
   return `<aside class="sidebar">
-    <a class="brand" href="#timetable" aria-label="Campus Planner ホーム"><span class="brand-mark">${icon('book')}</span><span>Campus<span class="brand-second">Planner<span class="brand-dot">.</span></span></span></a>
-    <div class="workspace-label">MY WORKSPACE</div>
+    <a class="brand" href="#timetable" aria-label="Campus Planner ホーム"><span class="brand-mark">${icon('book')}</span><span class="brand-name">Campus Planner</span></a>
     <nav class="navigation" aria-label="メインナビゲーション">
       ${nav('timetable', 'calendar', '時間割')}
       ${nav('todo', 'todo', '課題・Todo')}
-      ${nav('study-plan', 'sparkles', 'AI学習計画')}
+      ${nav('study-plan', 'sparkles', '学習計画')}
       <div class="nav-separator"></div>
       ${nav('settings', 'settings', '設定')}
     </nav>
     <div class="sidebar-bottom">
-      <div class="semester-note"><span class="small-leaf">${icon('leaf')}</span><span>小さな一歩を、毎日。<small>Make room for what matters.</small></span></div>
-      <div class="profile"><span class="avatar">U</span><span class="profile-copy">USER<small>マイワークスペース</small></span><span class="profile-status" title="マイワークスペース"></span></div>
+      <div class="profile"><span class="avatar">U</span><span class="profile-copy">USER</span></div>
     </div>
   </aside>`;
 }
@@ -175,17 +173,22 @@ function shell() {
   if (planLoading.open) return;
   today = new Date();
   courses = courseStore.getCourses();
-  const titles = { timetable: '時間割', todo: '課題・Todo', 'study-plan': 'AI学習計画', settings: '設定' };
+  const titles = { timetable: '時間割', todo: '課題・Todo', 'study-plan': '学習計画', settings: '設定' };
   document.title = `Campus Planner | ${titles[state.view]}`;
   preserveTodoDrafts(() => { app.innerHTML = `${sidebar()}<div class="app-body">
-    <header class="topbar"><div class="breadcrumb">マイワークスペース ${icon('chevron')} <span>${titles[state.view]}</span></div><div class="topbar-right"><span class="preview-label" id="persistence-status">${persistenceLabel()}</span><span class="topbar-date">${today.toLocaleDateString('ja-JP', { month: 'long', day: 'numeric', weekday: 'short' })}</span></div></header>
+    <header class="topbar"><span class="topbar-title">2026年度 後期</span><div class="topbar-right"><span class="preview-label" id="persistence-status">${persistenceLabel()}</span><span class="topbar-date">${today.toLocaleDateString('ja-JP', { month: 'long', day: 'numeric', weekday: 'short' })}</span></div></header>
     <main id="main-content" tabindex="-1">${storageBanner()}${currentPage()}</main>
-    <footer class="footer"><span>Campus Planner <span class="footer-dot">·</span> 学びに、ちょうどいい余白を。</span><span>Designed for your campus life ${icon('leaf')}</span></footer>
   </div>${courseDialog()}${todoDialog()}${dataDialog()}`; });
 }
 
-function pageHeading(eyebrow, title, description, actions = '') {
-  return `<div class="page-heading"><div><div class="eyebrow">${eyebrow}</div><h1>${title}</h1><p>${description}</p></div><div class="heading-actions">${actions}</div></div>`;
+function pageHeading(title, description = '', actions = '') {
+  return `<div class="page-heading"><div><h1>${title}</h1>${description ? `<p>${description}</p>` : ''}</div><div class="heading-actions">${actions}</div></div>`;
+}
+
+function hoursLabel(minutes) {
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return hours ? `${hours}<span>時間</span>${rest ? `${rest}<span>分</span>` : ''}` : `${rest}<span>分</span>`;
 }
 
 function timetablePage() {
@@ -193,22 +196,23 @@ function timetablePage() {
   const studySessions = savedStudySessions(localDate(dateAt(0)));
   const thisWeekSessions = state.weekOffset === 0 ? studySessions : savedStudySessions(localDate(dateAt(0, 0)));
   const studyMinutes = studySessions.reduce((total, session) => total + clockMinutes(session.endTime) - clockMinutes(session.startTime), 0);
-  return `${pageHeading('A LITTLE PLAN, A BETTER WEEK', '一週間を、心地よく。', '授業も、自分の時間も。今週の予定をひと目で。', `<label class="semester-select"><span class="sr-only">学期</span><select id="semester"><option>2026年度 後期</option></select>${icon('down')}</label><button class="button primary" data-action="add-course" ${courseStore.getStatus().issue ? 'disabled' : ''}>${icon('plus')}授業を追加</button>`)}
+  const first = dateAt(0);
+  const last = dateAt(weekdays.length - 1);
+  return `${pageHeading('時間割', '', `<button class="button primary" data-action="add-course" ${courseStore.getStatus().issue ? 'disabled' : ''}>${icon('plus')}授業を追加</button>`)}
     <div class="dashboard-layout"><div class="dashboard-primary">
       <section class="overview-strip" aria-label="今週のサマリー">
-        <div class="overview-item"><span class="stat-icon sage">${icon('book')}</span><div><span class="stat-label">今週の授業</span><div class="stat-value">${stats.count} <span>件</span></div></div><span class="stat-note">${weekdays.length}日間のスケジュール</span></div>
-        <div class="overview-item"><span class="stat-icon peach">${icon('clock')}</span><div><span class="stat-label">授業時間</span><div class="stat-value">${stats.minutes} <span>分</span></div></div></div>
-        <div class="overview-item"><span class="stat-icon lavender">${icon('leaf')}</span><div><span class="stat-label">学習計画</span><div class="stat-value">${studyMinutes} <span>分</span></div></div></div>
+        <div class="overview-item"><span class="stat-label">授業</span><div class="stat-value">${stats.count}<span>コマ</span></div></div>
+        <div class="overview-item"><span class="stat-label">授業時間</span><div class="stat-value">${hoursLabel(stats.minutes)}</div></div>
+        <div class="overview-item"><span class="stat-label">学習計画</span><div class="stat-value">${hoursLabel(studyMinutes)}</div></div>
       </section>
       <section class="panel timetable-panel" aria-labelledby="timetable-title">
-        <div class="panel-heading"><div class="panel-title"><h2 id="timetable-title">週間時間割</h2><span class="subtle-tag">WEEKLY</span></div><div class="view-switch" role="group" aria-label="表示形式"><button class="icon-button ${state.layout === 'grid' ? 'selected' : ''}" data-layout="grid" aria-label="グリッド表示" aria-pressed="${state.layout === 'grid'}">${icon('grid')}</button><button class="icon-button ${state.layout === 'list' ? 'selected' : ''}" data-layout="list" aria-label="リスト表示" aria-pressed="${state.layout === 'list'}">${icon('list')}</button></div></div>
-        <div class="calendar-toolbar"><div class="week-control"><div class="week-arrows"><button class="icon-button" data-week="-1" aria-label="前の週">${icon('chevron', 'flip')}</button><button class="icon-button" data-week="1" aria-label="次の週">${icon('chevron')}</button></div><h3>${dateAt(0).getFullYear()}年 ${dateAt(0).getMonth() + 1}月<span class="week-range">${shortDate(dateAt(0))} – ${shortDate(dateAt(weekdays.length - 1))}</span></h3><button class="today-button" data-action="today">今週</button></div><label class="filter-select"><select id="category" aria-label="科目の絞り込み"><option value="all" ${state.category === 'all' ? 'selected' : ''}>すべての科目</option>${courseCategories.map((category) => `<option ${state.category === category ? 'selected' : ''}>${category}</option>`).join('')}</select>${icon('down')}</label></div>
-        ${!courses.length && !courseStore.getStatus().issue ? `<div class="timetable-welcome"><span class="welcome-icon">${icon('book')}</span><div><strong>最初の授業を登録しましょう。</strong><p>「授業を追加」から開始・終了時刻を入力できます。</p></div><button class="button secondary" data-action="load-sample">サンプル授業を登録</button></div>` : ''}
+        <div class="calendar-toolbar"><div class="week-control"><div class="week-arrows"><button class="icon-button" data-week="-1" aria-label="前の週">${icon('chevron', 'flip')}</button><button class="icon-button" data-week="1" aria-label="次の週">${icon('chevron')}</button></div><h2 id="timetable-title">${first.getFullYear()}年${first.getMonth() + 1}月<span class="week-range">${shortDate(first)}〜${shortDate(last)}</span></h2><button class="today-button" data-action="today" ${state.weekOffset === 0 ? 'disabled' : ''}>今週</button></div>
+          <div class="toolbar-right"><label class="filter-select"><select id="category" aria-label="科目区分で絞り込み"><option value="all" ${state.category === 'all' ? 'selected' : ''}>すべての科目区分</option>${courseCategories.map((category) => `<option ${state.category === category ? 'selected' : ''}>${category}</option>`).join('')}</select>${icon('down')}</label><div class="view-switch" role="group" aria-label="表示形式"><button class="icon-button ${state.layout === 'grid' ? 'selected' : ''}" data-layout="grid" aria-label="週表示" aria-pressed="${state.layout === 'grid'}">${icon('grid')}</button><button class="icon-button ${state.layout === 'list' ? 'selected' : ''}" data-layout="list" aria-label="リスト表示" aria-pressed="${state.layout === 'list'}">${icon('list')}</button></div></div></div>
+        ${!courses.length && !courseStore.getStatus().issue ? `<div class="timetable-welcome"><div><strong>授業がまだ登録されていません</strong><p>「授業を追加」から曜日と開始・終了時刻を入力してください。</p></div><button class="button secondary" data-action="load-sample">サンプルの授業を入れる</button></div>` : ''}
         <div id="timetable-content">${state.layout === 'grid' ? timetableGrid(studySessions) : timetableList(studySessions)}</div>
-        <div class="calendar-foot"><div class="legend"><span><i class="legend-dot sage"></i><i class="legend-dot peach"></i><i class="legend-dot blue"></i>授業ごとに色分け</span><span><i class="legend-dot lavender"></i>学習計画</span></div><span>${icon('info')}授業をクリックして詳細を確認</span></div>
       </section>
-      <div class="quiet-note">${icon('info')}<p>授業は毎週同じ曜日・時刻に表示されます。${courseStore.getStatus().updatedAt ? `最終保存：${html(new Date(courseStore.getStatus().updatedAt).toLocaleString('ja-JP'))}` : '登録した授業はこのブラウザに自動保存されます。'}</p><button class="note-link" data-action="export-courses">バックアップ</button></div>
-    </div><aside class="dashboard-aside" aria-label="今日の予定と学習サポート">${todayCard(thisWeekSessions)}${todoAsideCard()}${aiCard()}</aside></div>`;
+      <div class="quiet-note"><p>${courseStore.getStatus().updatedAt ? `最終保存 ${html(new Date(courseStore.getStatus().updatedAt).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }))}` : '授業はこのブラウザに保存されます。'}</p><button class="note-link" data-action="export-courses">バックアップ</button></div>
+    </div><aside class="dashboard-aside" aria-label="今日の予定と課題">${todayCard(thisWeekSessions)}${todoAsideCard()}${aiCard()}</aside></div>`;
 }
 
 function visibleCourses() {
@@ -219,15 +223,25 @@ function timetableStudySession(session) {
   return `<div class="timetable-study"><span>${formatTimeRange(session)}</span><strong>${html(session.title)}</strong><small>学習</small></div>`;
 }
 
-const minutesPerDay = 24 * 60;
 const minimumEventMinutes = 20;
-const timelinePercent = (minutes) => `${minutes / minutesPerDay * 100}%`;
+// 週表示は 0:00〜24:00 ではなく、予定のある時間帯（最低 8:00〜20:00）だけを表示します。
+let timelineRange = { start: 8 * 60, end: 20 * 60 };
+const timelinePercent = (minutes) => `${minutes / (timelineRange.end - timelineRange.start) * 100}%`;
+const timelineOffset = (minutes) => timelinePercent(minutes - timelineRange.start);
+
+function updateTimelineRange(events) {
+  const starts = events.map((event) => clockMinutes(event.startTime));
+  const ends = events.map((event) => clockMinutes(event.endTime));
+  const start = Math.min(8 * 60, ...starts.map((minutes) => Math.floor(minutes / 60) * 60));
+  const end = Math.max(20 * 60, ...ends.map((minutes) => Math.ceil(minutes / 60) * 60));
+  timelineRange = { start, end: Math.min(end, 24 * 60) };
+}
 
 function timelineEvent(entry, laneCount) {
   const { event, start, end, lane, isCourse } = entry;
   const title = isCourse ? event.name : event.title;
   const range = formatTimeRange(event);
-  const style = `--event-start:${timelinePercent(start)};--event-duration:${timelinePercent(end - start)};--lane:${lane};--lanes:${laneCount}`;
+  const style = `--event-start:${timelineOffset(start)};--event-duration:${timelinePercent(end - start)};--lane:${lane};--lanes:${laneCount}`;
   const label = html(`${range} ${title}`);
   const content = `<strong>${html(title)}</strong><span>${range}</span>`;
   if (isCourse) {
@@ -261,14 +275,17 @@ function timelineDay(coursesForDay, studyForDay) {
 
 function timetableGrid(studySessions) {
   const visible = visibleCourses();
-  const header = weekdays.map((day, index) => `<div role="columnheader" class="${sameDay(dateAt(index), today) ? 'current-day' : ''}"><span class="day-label">${day}<span class="day-english">${weekdayAbbreviations[index]}</span></span><span class="day-number">${dateAt(index).getDate()}</span></div>`).join('');
-  const scale = Array.from({ length: 25 }, (_, hour) => `<span style="--tick:${timelinePercent(hour * 60)}">${hour}:00</span>`).join('');
+  updateTimelineRange([...visible, ...studySessions]);
+  const firstHour = timelineRange.start / 60;
+  const hours = (timelineRange.end - timelineRange.start) / 60;
+  const header = weekdays.map((day, index) => `<div role="columnheader" class="${sameDay(dateAt(index), today) ? 'current-day' : ''}"><span class="day-label">${day}</span><span class="day-number">${dateAt(index).getDate()}</span></div>`).join('');
+  const scale = Array.from({ length: hours }, (_, i) => `<span style="--tick:${timelinePercent(i * 60)}">${firstHour + i}:00</span>`).join('');
   const days = weekdays.map((day, index) => {
     const events = timelineDay(visible.filter((course) => course.day === index), studySessions.filter((session) => session.day === index));
     return `<div role="cell" aria-label="${day}曜日" class="week-day ${sameDay(dateAt(index), today) ? 'today-cell' : ''}">${events}</div>`;
   }).join('');
-  return `<div class="timetable-scroll"><div class="week-timeline" style="--minimum-event-duration:${timelinePercent(minimumEventMinutes)}" role="table" aria-label="月曜日から日曜日までの授業と学習計画">
-    <div class="week-timeline-header" role="row"><div role="columnheader" aria-label="0:00から24:00">${icon('clock')}</div>${header}</div>
+  return `<div class="timetable-scroll"><div class="week-timeline" style="--minimum-event-duration:${timelinePercent(minimumEventMinutes)};--hours:${hours}" role="table" aria-label="月曜日から日曜日までの授業と学習計画">
+    <div class="week-timeline-header" role="row"><div role="columnheader" aria-label="${firstHour}:00から${timelineRange.end / 60}:00"></div>${header}</div>
     <div class="week-timeline-body" role="row"><div class="week-time-axis" role="cell">${scale}</div>${days}</div>
   </div></div>`;
 }
@@ -296,25 +313,25 @@ function todayCard(studySessions) {
   }));
   entries.push(...dailyStudy.map((session) => ({ startTime: session.startTime, content: timetableStudySession(session) })));
   entries.sort((a, b) => a.startTime.localeCompare(b.startTime));
-  return `<section class="panel today-panel"><div class="aside-heading"><h2>今日の予定</h2><span class="date-pill">${shortDate(today)} ${weekdays[dayIndex]}</span></div><p class="aside-subtitle">${entries.length ? `授業 ${dailyCourses.length}件・学習 ${dailyStudy.length}件` : '今日は予定がありません'}</p><div class="today-timeline">${entries.map(({ content }) => content).join('') || `<div class="free-day">${icon('leaf')}自分のペースで過ごしましょう。</div>`}</div><div class="today-bottom">${icon('check')}今日も、ひとつずつ。</div></section>`;
+  return `<section class="panel today-panel"><div class="aside-heading"><h2>今日の予定</h2><span class="date-pill">${shortDate(today)} ${weekdays[dayIndex]}</span></div><p class="aside-subtitle">${entries.length ? `授業 ${dailyCourses.length}件・学習 ${dailyStudy.length}件` : '予定なし'}</p><div class="today-timeline">${entries.map(({ content }) => content).join('') || '<p class="free-day">今日は授業も学習予定もありません。</p>'}</div></section>`;
 }
 
 function aiCard() {
-  return `<section class="ai-card"><div class="ai-card-top"><span class="ai-icon">${icon('sparkles')}</span><span class="ai-beta">AI ASSISTANT</span></div><h2>空き時間を、<br>学びの時間に。</h2><p>あなたの時間割に合わせて、<br>無理のない学習計画を。</p><button class="button ai-button" data-view="study-plan">学習計画をつくる ${icon('arrow')}</button><span class="ai-card-note">あなたのペースを、大切に。</span><div class="ai-decoration" aria-hidden="true"><i></i><i></i><i></i></div></section>`;
+  return `<section class="panel plan-card"><div class="aside-heading"><h2>学習計画</h2></div><p>時間割の空き時間と課題の締切から、1週間の学習予定を作ります。</p><button class="button secondary full-width" data-view="study-plan">学習計画を開く ${icon('arrow')}</button></section>`;
 }
 
 function studyPlanPage() {
-  return `${pageHeading('MAKE TIME FOR LEARNING', '学びにも、いいリズムを。', '時間割と締切に合わせて、一週間の学習予定を立てましょう。')}${studyPlanPanels()}`;
+  return `${pageHeading('学習計画', '時間割の空き時間と課題の締切から、1週間の学習予定を作ります。')}${studyPlanPanels()}`;
 }
 
 function settingsPage() {
-  return `${pageHeading('A SPACE THAT WORKS FOR YOU', '学びの環境を、整える。', 'アプリの基本設定と、AI接続。')}
+  return `${pageHeading('設定')}
     <div class="settings-layout"><section class="panel settings-panel"><div class="section-heading">${icon('calendar')}<h2>基本設定</h2></div><div class="setting-row"><div><strong>表示言語</strong><p>アプリの表示に使う言語</p></div><span class="setting-value">日本語</span></div><div class="setting-row"><div><strong>タイムゾーン</strong><p>授業・締切の日時に適用</p></div><span class="setting-value">${html(Intl.DateTimeFormat().resolvedOptions().timeZone)}</span></div><div class="setting-row"><div><strong>対象学期</strong><p>現在表示している時間割</p></div><span class="setting-value">2026年度 後期</span></div><div class="setting-row"><div><strong>時間割の保存</strong><p>このブラウザに保存 · ${courses.length}件登録済み</p></div><span class="status-pill">localStorage · ${courseStore.getStatus().issue ? '要確認' : '有効'}</span></div><div class="backup-controls"><h3>時間割のバックアップ</h3><p>JSONファイルで保存・復元できます。課題やAI計画のデータは含みません（課題は「課題・Todoのデータ」から保存できます）。</p><div class="backup-buttons"><button class="button secondary" data-action="export-courses">${courseStore.getStatus().issue?.code === 'corrupt' ? '元データを保存' : 'ファイルに保存'}</button><button class="button secondary" data-action="import-courses">ファイルを読み込む</button><button class="button danger" data-action="reset-courses">時間割を初期化</button></div><input class="sr-only" type="file" id="import-file" accept=".json,application/json" aria-label="時間割のJSONファイル"></div></section>
     <section class="panel settings-panel"><div class="section-heading">${icon('connection')}<h2>共通AI接続</h2></div><p class="settings-description">AI機能（学習計画、文章からの課題追加、タスク分解）は、ブラウザからAIサービスへ直接接続します。</p><div class="form-info">${icon('info')}APIキーは、AIを使用するたびにプロジェクト直下の設定ファイルから読み込みます。設定方法はREADMEを参照してください。</div></section>${todoSettingsPanel()}</div>`;
 }
 
 function courseDialog() {
-  return `<dialog id="course-dialog" class="course-dialog" aria-labelledby="dialog-title"><form id="course-form"><div class="dialog-heading"><div><span class="eyebrow">YOUR CLASS, YOUR COLOR</span><h2 id="dialog-title">授業を追加</h2></div><button type="button" class="icon-button" data-action="close-dialog" aria-label="閉じる">${icon('close')}</button></div><p class="dialog-description">授業の情報を入力して、時間割を整えましょう。</p><label class="field">授業名 <span class="required-label">必須</span><input name="name" placeholder="例：ネットワーク演習" maxlength="60" required></label><label class="field">曜日<select name="day">${weekdays.map((day, i) => `<option value="${i}">${day}曜日</option>`).join('')}</select></label><div class="form-row"><label class="field">開始時刻<input name="startTime" type="time" step="60" required></label><label class="field">終了時刻<input name="endTime" type="time" step="60" required></label></div><div class="form-row"><label class="field">教室<input name="room" placeholder="例：情報棟 302" maxlength="40"></label><label class="field">担当教員<input name="teacher" placeholder="例：田中先生" maxlength="40"></label></div><label class="field">授業コード<input name="code" placeholder="例：NET201（任意）" maxlength="20"></label><label class="field">科目区分<select name="category">${courseCategories.map((category) => `<option>${category}</option>`).join('')}</select></label><fieldset class="color-fieldset"><legend>表示カラー</legend><div class="color-options">${courseColors.map((color, i) => `<label class="color-option ${color}"><input type="radio" name="color" value="${color}" aria-label="${['グリーン', 'ブルー', 'オレンジ', 'パープル', 'イエロー', 'ピンク'][i]}" ${i === 0 ? 'checked' : ''}><span>${icon('check')}</span></label>`).join('')}</div></fieldset><label class="field">メモ<textarea name="notes" maxlength="2000" rows="2" placeholder="持ち物や授業についてのメモ"></textarea></label><div class="form-info">${icon('info')}開始・終了時刻は分単位で入力できます。同じ曜日の授業は重複できません。</div><p id="course-error" class="form-error" role="alert" hidden></p><div id="delete-confirm" class="delete-confirm" hidden><strong>この授業を削除しますか？</strong><p>時間割から削除されます。この操作は取り消せません。</p><div class="dialog-actions"><button type="button" class="button secondary" data-action="cancel-delete">戻る</button><button type="button" class="button danger" data-action="confirm-delete">削除する</button></div></div><div class="dialog-actions" id="course-actions"><button class="button danger" type="button" id="delete-course" data-action="request-delete" hidden>削除</button><button type="button" class="button secondary" data-action="close-dialog">キャンセル</button><button class="button primary" type="submit">保存する ${icon('check')}</button></div></form></dialog>`;
+  return `<dialog id="course-dialog" class="course-dialog" aria-labelledby="dialog-title"><form id="course-form"><div class="dialog-heading"><h2 id="dialog-title">授業を追加</h2><button type="button" class="icon-button" data-action="close-dialog" aria-label="閉じる">${icon('close')}</button></div><label class="field">授業名 <span class="required-label">必須</span><input name="name" placeholder="例：ネットワーク演習" maxlength="60" required></label><label class="field">曜日<select name="day">${weekdays.map((day, i) => `<option value="${i}">${day}曜日</option>`).join('')}</select></label><div class="form-row"><label class="field">開始時刻<input name="startTime" type="time" step="60" required></label><label class="field">終了時刻<input name="endTime" type="time" step="60" required></label></div><div class="form-row"><label class="field">教室<input name="room" placeholder="例：情報棟 302" maxlength="40"></label><label class="field">担当教員<input name="teacher" placeholder="例：田中先生" maxlength="40"></label></div><label class="field">授業コード<input name="code" placeholder="例：NET201（任意）" maxlength="20"></label><label class="field">科目区分<select name="category">${courseCategories.map((category) => `<option>${category}</option>`).join('')}</select></label><fieldset class="color-fieldset"><legend>表示カラー</legend><div class="color-options">${courseColors.map((color, i) => `<label class="color-option ${color}"><input type="radio" name="color" value="${color}" aria-label="${['グリーン', 'ブルー', 'オレンジ', 'パープル', 'イエロー', 'ピンク'][i]}" ${i === 0 ? 'checked' : ''}><span>${icon('check')}</span></label>`).join('')}</div></fieldset><label class="field">メモ<textarea name="notes" maxlength="2000" rows="2" placeholder="持ち物や授業についてのメモ"></textarea></label><div class="form-info">${icon('info')}開始・終了時刻は分単位で入力できます。同じ曜日の授業は重複できません。</div><p id="course-error" class="form-error" role="alert" hidden></p><div id="delete-confirm" class="delete-confirm" hidden><strong>この授業を削除しますか？</strong><p>時間割から削除されます。この操作は取り消せません。</p><div class="dialog-actions"><button type="button" class="button secondary" data-action="cancel-delete">戻る</button><button type="button" class="button danger" data-action="confirm-delete">削除する</button></div></div><div class="dialog-actions" id="course-actions"><button class="button danger" type="button" id="delete-course" data-action="request-delete" hidden>削除</button><button type="button" class="button secondary" data-action="close-dialog">キャンセル</button><button class="button primary" type="submit">保存する ${icon('check')}</button></div></form></dialog>`;
 }
 
 function openCourse(courseId) {
