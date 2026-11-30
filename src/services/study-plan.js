@@ -63,12 +63,15 @@ export function checkConditions(settings, tasks) {
   }
 }
 
+// 今日の予定は「今から10分後」以降に置きます。1分後だと、結果を確認・保存するまでに開始時刻が過ぎてしまうためです。
+const TODAY_MARGIN_MINUTES = 10;
+
 export function availableSlots(settings, courses, now = localNow()) {
   return [...settings.days].sort((a, b) => a - b).flatMap((day) => {
     const date = dateInWeek(settings.week, day);
     if (date < now.date) return [];
     const end = minutes(settings.endTime);
-    let start = Math.max(minutes(settings.startTime), date === now.date ? minutes(now.time) + 1 : 0);
+    let start = Math.max(minutes(settings.startTime), date === now.date ? minutes(now.time) + TODAY_MARGIN_MINUTES : 0);
     const slots = [];
     const occupied = classesOn(courses, day).concat(blockedOn(settings, day))
       .sort((a, b) => a.startTime.localeCompare(b.startTime));

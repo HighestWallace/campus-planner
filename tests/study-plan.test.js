@@ -12,13 +12,13 @@ const urgent = { id: 'urgent', title: 'レポート', priority: 'normal', dueDat
 const flexible = { id: 'flexible', title: '復習', priority: 'high', dueDate: '', dueTime: '', minutes: 80 };
 const tasks = [urgent, flexible];
 
-test('the local week starts on Monday and today’s slots exclude elapsed minutes and classes', () => {
+test('the local week starts on Monday and today’s slots start 10 minutes from now and exclude classes', () => {
   const current = localNow(new Date(2026, 10, 9, 3, 2));
   assert.deepEqual(current, { date: '2026-11-09', time: '03:02' });
   assert.equal(weekStart(current.date), settings.week);
   assert.equal(weekStart('2026-11-15'), settings.week);
   assert.deepEqual(availableSlots(settings, courses, { date: current.date, time: '18:10' }), [
-    { day: 0, startTime: '18:11', endTime: '20:00' },
+    { day: 0, startTime: '18:20', endTime: '20:00' },
     { day: 1, startTime: '16:30', endTime: '20:00' },
   ]);
 });

@@ -5,3 +5,14 @@ node_modules/
 !.env.example
 .preview/
 /deepseek.local.json
+
+# 本地文件（不提交）
+/.claude/
+/.idea/
+/campus-planner_code.zip
+/demo/
+/docs/代码解读报告.md
+/成果展示/
+/Campus_Planner_発表*.pptx
+/~$*
+/part2/

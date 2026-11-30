@@ -1,3 +1,6 @@
+// 这个文件负责把页面内容放进 index.html 的 #app，并响应用户操作。
+// 阅读顺序可以从文件末尾的 viewFromHash() 开始，再看 shell() 和各个事件监听。
+// import 从其他 JS 文件引入已有的函数或数据，避免把所有代码写在同一个文件里。
 import { clockMinutes, formatTimeRange, isClockTime, isTimeRange, localDate } from './services/local-time.js';
 import { icon } from './components/icons.js';
 import { weekdays, courseColors, courseCategories } from './data/timetable.js';
@@ -9,6 +12,8 @@ import { STUDY_PLAN_STORAGE_PREFIX, savedStudySessions, studyPlanPanels, handleP
 import { taskStore } from './services/tasks.js';
 import { initTodo, todoPage, todoAsideCard, todoSettingsPanel, todoDialog, handleTodoClick, handleTodoChange, handleTodoSubmit, handleTodoStorage, handleTodoDialogClose, isTaskDialogOpen, preserveTodoDrafts } from './todo-view.js';
 
+// querySelector 根据 CSS 选择器查找页面元素：#app 表示 id="app"。
+// const 声明不重新赋值的变量；let 声明之后可能被重新赋值的变量。
 const app = document.querySelector('#app');
 const planLoading = document.querySelector('#plan-loading');
 let courses = courseStore.getCourses();
@@ -16,8 +21,10 @@ let editingCourse = null;
 let pendingDataAction = null;
 let pendingDataSuccess = '時間割を保存しました。';
 let externalChange = false;
+// state 用一个对象记录当前页面、显示方式、周偏移和课程筛选条件。
 const state = { view: 'timetable', layout: 'grid', weekOffset: 0, category: 'all' };
 let today = new Date();
+// => 是箭头函数；dateAt 的 weekOffset 有默认值，调用时可以省略。
 const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 const dateAt = (day, weekOffset = state.weekOffset) => new Date(today.getFullYear(), today.getMonth(), today.getDate() - (today.getDay() + 6) % 7 + weekOffset * 7 + day);
 const shortDate = (date) => `${date.getMonth() + 1}/${date.getDate()}`;
@@ -28,6 +35,7 @@ function confirmLeavingDuringGeneration(event) {
   event.returnValue = true;
 }
 
+// 生成学习计划时显示加载对话框，并在离开页面时提醒用户。
 function setPlanLoading(active) {
   if (active) {
     planLoading.showModal();
@@ -40,6 +48,7 @@ function setPlanLoading(active) {
 
 planLoading.addEventListener('cancel', (event) => event.preventDefault());
 
+// 显示一条短提示；setTimeout 会在 4.5 秒后隐藏它。
 function notify(message) {
   const toast = document.querySelector('#toast');
   toast.textContent = message;
@@ -54,6 +63,8 @@ function storageBanner() {
   return `<div class="storage-banner" role="alert">${icon('info')}<p>${html(issue.message)}</p><button class="button secondary" data-action="retry-storage">再読み込み</button>${state.view !== 'settings' ? '<button class="button secondary" data-view="settings">設定を開く</button>' : ''}</div>`;
 }
 
+// 只更新页面主体，保留正在编辑的对话框和 Todo 输入草稿。
+// innerHTML 接收 HTML 字符串，浏览器会把它解析成页面元素。
 // 編集中のダイアログを残したまま、背面の表示を最新にします。
 function renderContent() {
   if (planLoading.open) return;
@@ -63,6 +74,7 @@ function renderContent() {
   document.querySelector('#persistence-status').innerHTML = persistenceLabel();
 }
 
+// 用 state.view 在对象中选择对应的页面函数，再用 () 调用它。
 function currentPage() {
   return { timetable: timetablePage, todo: todoPage, 'study-plan': studyPlanPage, settings: settingsPage }[state.view]();
 }
@@ -77,6 +89,7 @@ function setCourseError(message) {
   element.hidden = !message;
 }
 
+// 检查课程时间是否有效、是否与已有课程冲突，并更新表单提示。
 function checkCourseTime() {
   const { day, startTime, endTime } = document.querySelector('#course-form').elements;
   const candidate = { id: editingCourse?.id, day: Number(day.value), startTime: startTime.value, endTime: endTime.value };
@@ -96,6 +109,7 @@ function handleCourseError(error) {
   document.querySelector('#course-error').scrollIntoView({ block: 'nearest' });
 }
 
+// 发送自定义事件，让同一页面中的其他模块知道课程数据发生了变化。
 function announceCourseChange() {
   // Todo連携用。同じページのモジュールはこのイベントを購読できます。
   window.dispatchEvent(new CustomEvent('campus-planner:courses-changed', { detail: { courses: courseStore.getCourses() } }));
@@ -115,6 +129,7 @@ function dataDialog() {
   return `<dialog id="data-dialog" class="course-dialog data-dialog" aria-labelledby="data-dialog-title"><form id="data-form"><div class="dialog-heading"><h2 id="data-dialog-title"></h2><button class="icon-button" type="button" data-action="cancel-data-change" aria-label="閉じる">${icon('close')}</button></div><p id="data-description" class="dialog-description"></p><p id="data-error" class="form-error" role="alert" hidden></p><div class="dialog-actions"><button class="button secondary" type="button" data-action="cancel-data-change">キャンセル</button><button class="button primary" id="confirm-data-change" type="submit">確認して実行</button></div></form></dialog>`;
 }
 
+// 先记住要执行的 action，等用户在对话框中确认后再执行。
 function confirmDataChange(title, message, action, success = '時間割を保存しました。') {
   pendingDataAction = action;
   pendingDataSuccess = success;
@@ -126,6 +141,7 @@ function confirmDataChange(title, message, action, success = '時間割を保存
   document.querySelector('#data-dialog [data-action="cancel-data-change"]').focus();
 }
 
+// 把课程数据转换成 JSON 文件，并通过临时链接触发浏览器下载。
 function exportCourses() {
   try {
     const blob = new Blob([courseStore.exportJSON()], { type: 'application/json' });
@@ -141,6 +157,7 @@ function exportCourses() {
   } catch (error) { notify(error.message); }
 }
 
+// async/await 用来等待文件读取完成；try/catch 处理读取或校验失败。
 async function importCourses(input) {
   const file = input.files[0];
   input.value = '';
@@ -152,6 +169,8 @@ async function importCourses(input) {
   } catch (error) { notify(error.message); }
 }
 
+// 返回侧边栏的 HTML 字符串。反引号包住的字符串叫模板字符串，
+// 其中 ${...} 会先计算表达式，再把结果插入字符串。
 function sidebar() {
   const nav = (view, symbol, label) => `<button class="nav-item ${state.view === view ? 'active' : ''}" data-view="${view}" aria-label="${label}" title="${label}" ${state.view === view ? 'aria-current="page"' : ''}>${icon(symbol)}<span>${label}</span></button>`;
   return `<aside class="sidebar">
@@ -169,6 +188,8 @@ function sidebar() {
   </aside>`;
 }
 
+// 组装整个应用界面：侧边栏、当前页面、页脚和对话框。
+// 把结果赋给 app.innerHTML 后，内容就显示在 index.html 的 #app 中。
 function shell() {
   if (planLoading.open) return;
   today = new Date();
@@ -191,6 +212,7 @@ function hoursLabel(minutes) {
   return hours ? `${hours}<span>時間</span>${rest ? `${rest}<span>分</span>` : ''}` : `${rest}<span>分</span>`;
 }
 
+// 生成课表首页；此处返回的是 HTML 字符串，真正插入页面由 shell() 完成。
 function timetablePage() {
   const stats = getTimetableStats(courses);
   const studySessions = savedStudySessions(localDate(dateAt(0)));
@@ -215,6 +237,7 @@ function timetablePage() {
     </div><aside class="dashboard-aside" aria-label="今日の予定と課題">${todayCard(thisWeekSessions)}${todoAsideCard()}${aiCard()}</aside></div>`;
 }
 
+// filter 会返回一个新数组，只保留符合当前筛选条件的课程。
 function visibleCourses() {
   return courses.filter((course) => state.category === 'all' || course.category === state.category);
 }
@@ -251,6 +274,7 @@ function timelineEvent(entry, laneCount) {
   return `<div class="week-event week-study-event" style="${style}" tabindex="0" title="${label}" aria-label="学習 ${label}">${content}</div>`;
 }
 
+// 把当天的课程和学习时段合并、按开始时间排序，并为重叠项目分配显示列。
 function timelineDay(coursesForDay, studyForDay) {
   const entries = coursesForDay.map((event) => ({ event, isCourse: true }))
     .concat(studyForDay.map((event) => ({ event, isCourse: false })))
@@ -273,6 +297,7 @@ function timelineDay(coursesForDay, studyForDay) {
   return groups.map(({ entries, laneEnds }) => entries.map((entry) => timelineEvent(entry, laneEnds.length)).join('')).join('');
 }
 
+// map 为每一天生成 HTML；join('') 把数组里的字符串连接起来。
 function timetableGrid(studySessions) {
   const visible = visibleCourses();
   updateTimelineRange([...visible, ...studySessions]);
@@ -334,6 +359,7 @@ function courseDialog() {
   return `<dialog id="course-dialog" class="course-dialog" aria-labelledby="dialog-title"><form id="course-form"><div class="dialog-heading"><h2 id="dialog-title">授業を追加</h2><button type="button" class="icon-button" data-action="close-dialog" aria-label="閉じる">${icon('close')}</button></div><label class="field">授業名 <span class="required-label">必須</span><input name="name" placeholder="例：ネットワーク演習" maxlength="60" required></label><label class="field">曜日<select name="day">${weekdays.map((day, i) => `<option value="${i}">${day}曜日</option>`).join('')}</select></label><div class="form-row"><label class="field">開始時刻<input name="startTime" type="time" step="60" required></label><label class="field">終了時刻<input name="endTime" type="time" step="60" required></label></div><div class="form-row"><label class="field">教室<input name="room" placeholder="例：情報棟 302" maxlength="40"></label><label class="field">担当教員<input name="teacher" placeholder="例：田中先生" maxlength="40"></label></div><label class="field">授業コード<input name="code" placeholder="例：NET201（任意）" maxlength="20"></label><label class="field">科目区分<select name="category">${courseCategories.map((category) => `<option>${category}</option>`).join('')}</select></label><fieldset class="color-fieldset"><legend>表示カラー</legend><div class="color-options">${courseColors.map((color, i) => `<label class="color-option ${color}"><input type="radio" name="color" value="${color}" aria-label="${['グリーン', 'ブルー', 'オレンジ', 'パープル', 'イエロー', 'ピンク'][i]}" ${i === 0 ? 'checked' : ''}><span>${icon('check')}</span></label>`).join('')}</div></fieldset><label class="field">メモ<textarea name="notes" maxlength="2000" rows="2" placeholder="持ち物や授業についてのメモ"></textarea></label><div class="form-info">${icon('info')}開始・終了時刻は分単位で入力できます。同じ曜日の授業は重複できません。</div><p id="course-error" class="form-error" role="alert" hidden></p><div id="delete-confirm" class="delete-confirm" hidden><strong>この授業を削除しますか？</strong><p>時間割から削除されます。この操作は取り消せません。</p><div class="dialog-actions"><button type="button" class="button secondary" data-action="cancel-delete">戻る</button><button type="button" class="button danger" data-action="confirm-delete">削除する</button></div></div><div class="dialog-actions" id="course-actions"><button class="button danger" type="button" id="delete-course" data-action="request-delete" hidden>削除</button><button type="button" class="button secondary" data-action="close-dialog">キャンセル</button><button class="button primary" type="submit">保存する ${icon('check')}</button></div></form></dialog>`;
 }
 
+// 有 courseId 时编辑现有课程；没有时打开空表单，准备新增课程。
 function openCourse(courseId) {
   if (courseStore.getStatus().issue) { notify(courseStore.getStatus().issue.message); return; }
   const dialog = document.querySelector('#course-dialog');
@@ -357,12 +383,16 @@ function openCourse(courseId) {
   checkCourseTime();
 }
 
+// 读取地址栏 # 后面的内容（如 #todo），决定当前显示哪个页面。
+// 没有匹配的名称时，默认显示课表，然后调用 shell() 绘制页面。
 function viewFromHash() {
   const value = location.hash.slice(1);
   state.view = ['timetable', 'todo', 'study-plan', 'settings'].includes(value) ? value : 'timetable';
   shell();
 }
 
+// 监听整个页面的点击。event.target 是被点击的元素；closest('button')
+// 向上查找最近的按钮，因此点击按钮里的图标或文字也能被处理。
 document.addEventListener('click', (event) => {
   if (event.target.closest('.skip-link')) {
     event.preventDefault();
@@ -372,6 +402,7 @@ document.addEventListener('click', (event) => {
   const button = event.target.closest('button');
   if (!button) return;
   if (handlePlanClick(button, renderContent, confirmDataChange) || handleTodoClick(button)) return;
+  // dataset 读取 HTML 的 data-* 属性，例如 data-view 对应 dataset.view。
   if (button.dataset.timetableWeek) {
     today = new Date();
     state.weekOffset += (Date.parse(button.dataset.timetableWeek) - Date.parse(localDate(dateAt(0)))) / 604_800_000;
@@ -428,6 +459,7 @@ document.addEventListener('click', (event) => {
   }
 });
 
+// change 处理选择框、日期和文件等控件的值变化。
 document.addEventListener('change', async (event) => {
   if (event.target.id === 'plan-week') {
     changePlanWeek(event.target, renderContent);
@@ -443,6 +475,7 @@ document.addEventListener('change', async (event) => {
   }
 });
 
+// submit 处理表单提交；preventDefault() 阻止浏览器按传统方式刷新页面。
 document.addEventListener('submit', async (event) => {
   if (['plan-form', 'plan-edit'].includes(event.target.id)) {
     event.preventDefault();
@@ -452,6 +485,7 @@ document.addEventListener('submit', async (event) => {
   if (event.target.id === 'course-form') {
     event.preventDefault();
     try {
+      // FormData 读取表单字段；Object.fromEntries 把字段整理成普通对象。
       const data = Object.fromEntries(new FormData(event.target));
       const input = { ...data, day: Number(data.day) };
       if (editingCourse) courseStore.update(editingCourse.id, input, editingCourse);
@@ -498,6 +532,7 @@ document.addEventListener('close', (event) => {
   }
 }, true);
 
+// 其他标签页修改浏览器存储时，同步页面；正在编辑时先提示，避免覆盖输入。
 window.addEventListener('storage', (event) => {
   handleTodoStorage(event);
   if (state.view === 'timetable' && [dateAt(0), dateAt(0, 0)]
@@ -527,6 +562,7 @@ function updateDefaultPlanWeek() {
 window.addEventListener('focus', updateDefaultPlanWeek);
 window.setInterval(updateDefaultPlanWeek, 60_000);
 
+// 地址栏的 # 页面名变化时重新绘制页面。
 window.addEventListener('hashchange', () => {
   if (planLoading.open) {
     history.replaceState(history.state, '', '#study-plan');
@@ -536,5 +572,6 @@ window.addEventListener('hashchange', () => {
   document.querySelector('#main-content').focus({ preventScroll: true });
   window.scrollTo({ top: 0, behavior: 'instant' });
 });
+// 模块加载到这里时先初始化 Todo，再读取地址并首次绘制页面。
 initTodo({ notify, rerender: shell, renderContent, confirmDataChange, getCourses: () => courseStore.getCourses() });
 viewFromHash();
