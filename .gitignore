@@ -6,7 +6,7 @@ node_modules/
 .preview/
 /deepseek.local.json
 
-# 本地文件（不提交）
+# ローカル専用のファイル（コミットしない）
 /.claude/
 /.idea/
 /campus-planner_code.zip
